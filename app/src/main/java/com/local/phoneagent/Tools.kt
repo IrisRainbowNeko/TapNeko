@@ -7,7 +7,7 @@ import org.json.JSONObject
 object PhoneTools {
 
     /** Actions that may change what is on screen; later UI actions in the same turn are skipped. */
-    val SCREEN_CHANGING = setOf("tap", "tap_xy", "long_press", "scroll", "swipe", "system_button", "open_app", "shell", "show_chat")
+    val SCREEN_CHANGING = setOf("tap", "tap_xy", "long_press", "scroll", "swipe", "system_button", "open_app", "shell", "show_chat", "hide_chat")
 
     /** Actions that act on the UI (skipped once the screen may have changed this turn). */
     val UI_ACTIONS = SCREEN_CHANGING + setOf("input", "done")
@@ -53,6 +53,9 @@ object PhoneTools {
         add(ToolDef("open_app", "Launch an app by name. Faster than looking for its icon on the home screen.",
             obj("app" to str("App name as shown on the phone, e.g. Settings, 微信, Chrome"), required = listOf("app"))))
         if (chat) {
+            add(ToolDef("hide_chat", "Move the TapNeko chat aside and show the phone screen behind it: the app the user (or you) had " +
+                    "open before. Use it when the task is about what is on the user's screen (\"this page\", \"the current app\") or to " +
+                    "continue in the app you were using. To open a particular app, call open_app directly instead.", obj()))
             add(ToolDef("show_chat", "Bring the TapNeko chat to the front of the phone screen, so the user can follow your progress " +
                     "there instead of looking at whatever app you left open. Use it when you are done with the phone UI and the rest of " +
                     "the task doesn't need the screen (e.g. only ssh or shell commands). Not needed right before done. After it you " +

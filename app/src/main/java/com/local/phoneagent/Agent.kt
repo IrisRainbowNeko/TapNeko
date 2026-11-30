@@ -162,7 +162,7 @@ class Agent(
             if (why == null) log("🖥 后台运行：虚拟屏幕 #${VirtualScreen.displayId}")
             else {
                 log("🖥 无法后台运行（$why），改在前台操作")
-                svc.onMain { svc.overlay.setBackground(false); MainActivity.stepAside() }
+                svc.onMain { svc.overlay.setBackground(false) }
                 event("info", 0, "无法后台运行，改在前台操作", why)
             }
         }
@@ -178,7 +178,7 @@ class Agent(
         }
         if (history.isNotEmpty()) log("💬 第 ${history.size + 1} 轮对话")
 
-        // show_chat only makes sense on the user's screen; the background screen never covers the chat.
+        // show_chat/hide_chat only make sense on the user's screen; the background screen never covers the chat.
         val tools = PhoneTools.defs(shellEnabled, sshHosts.map { it.name }, chat = !background)
         val system = systemPrompt(config.provider, shellEnabled, sshHosts, background)
         var session = client.session(system, tools)
@@ -196,8 +196,6 @@ class Agent(
         // reuse the last screen without re-reading it or sending a new screenshot.
         var sshOnlyTurn = false
         var lastState: ScreenState? = null
-
-        if (!background) delay(900) // let our own activity leave the screen
 
         var step = 0
         while (step < config.maxSteps) {
@@ -254,7 +252,8 @@ class Agent(
             if (!reuseScreen && !sameScreen) recentScreens.addLast(sig); while (recentScreens.size > 6) recentScreens.removeFirst()
             loopWarning()?.let { warnings += it }
             if (chatInFront && !reuseScreen) warnings += "The TapNeko chat is in front (the user follows your progress there), so the " +
-                    "element list shows nothing of the phone. Continue with ssh/shell, or call open_app if you need the phone UI again."
+                    "element list shows nothing of the phone. Stay here for ssh/shell work or a direct answer; to use the phone, call " +
+                    "open_app, or hide_chat to see the app behind the chat."
             nudge?.let { warnings += it; nudge = null }
             lastScreenSig = sig
 
@@ -503,6 +502,7 @@ class Agent(
             "system_button" -> BUTTON_CN[a.optString("button")] ?: "系统按键 ${a.optString("button")}"
             "open_app" -> "打开应用「${a.optString("app")}」"
             "show_chat" -> "回到 TapNeko 对话页"
+            "hide_chat" -> "切到手机屏幕"
             "wait" -> "等待 ${a.optDouble("seconds", 2.0)} 秒"
             "update_plan" -> "更新计划"
             "ask_user" -> "询问用户：${a.optString("question")}"
@@ -533,6 +533,7 @@ class Agent(
             "system_button" -> "system_button ${a.optString("button")}"
             "open_app" -> "open_app \"${a.optString("app")}\""
             "show_chat" -> "show_chat"
+            "hide_chat" -> "hide_chat"
             "wait" -> "wait ${a.optDouble("seconds", 2.0)}s"
             "update_plan" -> "update_plan"
             "ask_user" -> "ask_user: ${a.optString("question")}"
@@ -573,6 +574,12 @@ class Agent(
             }
         }
 
+        // The chat stays in front until the agent leaves it: a gesture now would land on the chat itself.
+        if (!svc.background && MainActivity.inFront() && (c.name in CHAT_BLOCKED ||
+                    (c.name == "system_button" && a.optString("button") == "back"))) {
+            return "The TapNeko chat is in front, so this would act on the chat. Call open_app or hide_chat first." to true
+        }
+
         return when (c.name) {
             "tap" -> {
                 val e = elementOrNull ?: return "index is required" to true
@@ -611,6 +618,12 @@ class Agent(
                 else -> "button must be back/home/recents/notifications" to true
             }
             "open_app" -> openApp(a.optString("app"))
+            "hide_chat" -> if (!MainActivity.inFront()) "The chat is not in front; the screen already shows the phone." to false
+            else {
+                svc.onMain { MainActivity.stepAside() }
+                delay(700)
+                "The chat moved aside; the screen shows the app that was behind it." to false
+            }
             "show_chat" -> {
                 svc.openReplyScreen()
                 delay(700)
@@ -1006,7 +1019,7 @@ Output only one JSON object: {"decision":"allow|deny|ask_user","reason":"one sen
             append(BASE_PROMPT)
             append("\n\n")
             append(if (provider == Prefs.PROVIDER_ANTHROPIC) CLAUDE_NOTES else OPENAI_NOTES)
-            if (background) append("\n\n").append(BACKGROUND_PROMPT)
+            append("\n\n").append(if (background) BACKGROUND_PROMPT else CHAT_PROMPT)
             if (shell) append("\n\n").append(SHELL_PROMPT)
             if (ssh.isNotEmpty()) {
                 append("\n\n## SSH\nYou can run commands on the user's computers with the ssh tool. Available hosts")
@@ -1021,8 +1034,6 @@ Output only one JSON object: {"decision":"allow|deny|ask_user","reason":"one sen
                     }
                 }
                 append(SSH_PROMPT)
-                if (!background) append("\n- When you're done with the phone UI and only ssh work is left, call show_chat first so the " +
-                        "user can watch the progress in the chat instead of the app you left open.")
             }
         }
 
@@ -1065,6 +1076,16 @@ Element list format: `[index] WidgetType "text" (x,y) flags`. (x,y) is the eleme
 ## Notes
 - Call at least one tool every turn; never reply with text only. Always finish with done.
 - Write one short sentence of explanation before calling tools.
+""".trimIndent()
+
+        private val CHAT_BLOCKED = setOf("tap", "tap_xy", "long_press", "input", "scroll", "swipe")
+
+        private val CHAT_PROMPT = """
+## The chat
+The task starts with the TapNeko chat in front: the user follows your progress there, and the element list doesn't show the phone screen. Leave the chat only when the task needs the phone UI:
+- open_app opens an app directly; hide_chat moves the chat aside and shows the app behind it (use it when the task is about what the user was looking at, like "this page", or to go back to the app you were using). system_button home, recents and notifications also work.
+- Tasks that only need ssh, shell or an answer (e.g. a follow-up about an earlier result) don't need the phone screen: do them from the chat.
+- When you're done with the phone UI and only ssh or shell work is left, call show_chat so the user can watch the rest in the chat.
 """.trimIndent()
 
         private val BACKGROUND_PROMPT = """
