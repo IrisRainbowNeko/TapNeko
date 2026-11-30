@@ -9,6 +9,21 @@
 
 TapNeko 通过无障碍服务读取屏幕，把界面元素和截图交给你配置的大模型，再按模型的决定点击、滑动、输入，直到任务完成。整个智能体循环都跑在手机上，不需要电脑或 ADB。
 
+## 截图
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/chat.png" width="240"><br><sub>对话页</sub></td>
+    <td align="center"><img src="docs/screenshots/agent-view.png" width="240"><br><sub>Agent View：每一步的思考和操作</sub></td>
+    <td align="center"><img src="docs/screenshots/running.png" width="240"><br><sub>执行中的悬浮窗</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/result-card.png" width="240"><br><sub>任务完成后的结果卡片</sub></td>
+    <td align="center"><img src="docs/screenshots/model-effort.png" width="240"><br><sub>每个会话的模型和思考强度</sub></td>
+    <td align="center"><img src="docs/screenshots/approval-modes.png" width="240"><br><sub>审批模式</sub></td>
+  </tr>
+</table>
+
 ## 功能
 
 - **对话式任务**：ChatGPT 风格的会话界面，支持多轮追问（后续消息会带上之前的对话和操作记录）、附带图片、查看历史会话。
