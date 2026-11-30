@@ -79,10 +79,13 @@ class Conversation(val id: String, @Volatile var title: String, val createdAt: L
     /** Per-conversation overrides; null = use the default from settings. */
     @Volatile var model: String? = null
     @Volatile var effort: String? = null
+    /** Provider [model] belongs to; the override is ignored while another provider is selected. */
+    @Volatile var modelProvider: String? = null
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("title", title).put("createdAt", createdAt)
         .put("updatedAt", updatedAt).put("turns", JSONArray().apply { turns.forEach { put(it.toJson()) } })
         .put("model", model ?: JSONObject.NULL).put("effort", effort ?: JSONObject.NULL)
+        .put("modelProvider", modelProvider ?: JSONObject.NULL)
 
     companion object {
         fun from(o: JSONObject): Conversation {
@@ -90,6 +93,7 @@ class Conversation(val id: String, @Volatile var title: String, val createdAt: L
             c.updatedAt = o.optLong("updatedAt", c.createdAt)
             c.model = if (o.isNull("model")) null else o.optString("model").ifBlank { null }
             c.effort = if (o.isNull("effort")) null else o.optString("effort")
+            c.modelProvider = if (o.isNull("modelProvider")) null else o.optString("modelProvider").ifBlank { null }
             o.optJSONArray("turns")?.let { a -> for (i in 0 until a.length()) c.turns += ChatTurn.from(a.getJSONObject(i)) }
             return c
         }
@@ -111,22 +115,33 @@ object ChatStore {
         private set
     @Volatile var draftEffort: String? = null
         private set
+    @Volatile private var draftProvider: String? = null
+
+    /** The provider selected in settings (kept current by the UI); model overrides of another provider are ignored. */
+    @Volatile var activeProvider: String? = null
+
+    private fun modelFor(provider: String?): String? {
+        val c = current
+        val (m, p) = if (c == null) draftModel to draftProvider else c.model to c.modelProvider
+        return m?.takeIf { p == null || provider == null || p == provider }
+    }
 
     /** Overrides of the conversation on screen (or of the one about to be created). */
-    val overrideModel get() = current?.model ?: if (current == null) draftModel else null
+    val overrideModel get() = modelFor(activeProvider)
     val overrideEffort get() = current?.effort ?: if (current == null) draftEffort else null
 
     /** Sets (or with nulls clears) the model/effort override of the conversation on screen. */
     fun setOverride(ctx: Context, model: String?, effort: String?) {
         val c = current
-        if (c == null) { draftModel = model; draftEffort = effort }
-        else { c.model = model; c.effort = effort; save(ctx, c) }
+        val provider = if (model != null) Prefs.load(ctx).provider else null
+        if (c == null) { draftModel = model; draftEffort = effort; draftProvider = provider }
+        else { c.model = model; c.effort = effort; c.modelProvider = provider; save(ctx, c) }
         AgentBus.notifyChanged()
     }
 
     /** The settings with this conversation's overrides applied. */
     fun effectiveConfig(base: AgentConfig): AgentConfig =
-        base.copy(model = overrideModel ?: base.model, effort = overrideEffort ?: base.effort)
+        base.copy(model = modelFor(base.provider) ?: base.model, effort = overrideEffort ?: base.effort)
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "conversations").apply { mkdirs() }
     private fun imageDir(ctx: Context) = File(ctx.filesDir, "attachments").apply { mkdirs() }
@@ -167,7 +182,7 @@ object ChatStore {
 
     fun newConversation(ctx: Context) {
         current = null
-        draftModel = null; draftEffort = null
+        draftModel = null; draftEffort = null; draftProvider = null
         Prefs.setCurrentConversation(ctx, null)
         AgentBus.notifyChanged()
     }
@@ -176,8 +191,8 @@ object ChatStore {
     fun addTurn(ctx: Context, text: String, images: List<String>): Pair<Conversation, ChatTurn> {
         val now = System.currentTimeMillis()
         val c = current ?: Conversation(UUID.randomUUID().toString(), titleFor(text, images), now).also {
-            it.model = draftModel; it.effort = draftEffort
-            draftModel = null; draftEffort = null
+            it.model = draftModel; it.effort = draftEffort; it.modelProvider = draftProvider
+            draftModel = null; draftEffort = null; draftProvider = null
             current = it
             Prefs.setCurrentConversation(ctx, it.id)
         }

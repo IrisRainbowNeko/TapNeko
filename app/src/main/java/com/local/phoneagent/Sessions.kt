@@ -419,7 +419,9 @@ class ChatSession(
             }
         }
         val usage = resp.optJSONObject("usage")?.let { u ->
-            Usage(u.optInt("prompt_tokens"), u.optJSONObject("prompt_tokens_details")?.optInt("cached_tokens") ?: 0,
+            // DeepSeek reports cache hits as prompt_cache_hit_tokens (cached_tokens may be 0 there).
+            val cached = maxOf(u.optJSONObject("prompt_tokens_details")?.optInt("cached_tokens") ?: 0, u.optInt("prompt_cache_hit_tokens"))
+            Usage(u.optInt("prompt_tokens"), cached,
                 u.optInt("completion_tokens"), u.optJSONObject("completion_tokens_details")?.optInt("reasoning_tokens") ?: 0)
         }
         return ModelTurn(text.trim(), calls, usage)

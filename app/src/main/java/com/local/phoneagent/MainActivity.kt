@@ -259,8 +259,11 @@ private fun secs(ms: Long): String {
 private fun App(tick: Int) {
     val ctx = LocalContext.current
     val snap = remember(tick) { snapshot(ctx) }
-    var cfg by remember { mutableStateOf(Prefs.load(ctx)) }
-    val setCfg: (AgentConfig) -> Unit = { cfg = it; Prefs.save(ctx, it) }
+    var cfg by remember { mutableStateOf(Prefs.load(ctx).also { ChatStore.activeProvider = it.provider }) }
+    val setCfg: (AgentConfig) -> Unit = {
+        cfg = it; Prefs.save(ctx, it)
+        if (ChatStore.activeProvider != it.provider) { ChatStore.activeProvider = it.provider; AgentBus.notifyChanged() }
+    }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
@@ -897,7 +900,7 @@ private fun ModelPage(snap: Snap, cfg: AgentConfig, effort: String, onBack: () -
         scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { Llm.listModels(cfg) } }
             loading = false
-            r.onSuccess { fetched = it; Prefs.setCachedModels(ctx, it) }.onFailure { toast(ctx, "获取模型列表失败：${it.message}") }
+            r.onSuccess { fetched = it.ids; Prefs.setCachedModels(ctx, cfg.provider, it.ids, it.textOnly, it.withImages) }.onFailure { toast(ctx, "获取模型列表失败：${it.message}") }
         }
     }
     LaunchedEffect(Unit) { if (fetched.isEmpty() && cfg.apiKey.isNotBlank()) refresh() }
@@ -944,7 +947,12 @@ private fun ModelPage(snap: Snap, cfg: AgentConfig, effort: String, onBack: () -
         }
         models.filter { q.isEmpty() || it.contains(q, ignoreCase = true) }.forEach { m ->
             DropdownMenuItem(
-                text = { Text(m, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                text = {
+                    Column {
+                        Text(m, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (Prefs.isTextOnly(ctx, m)) Text("只看文字，不看截图", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    }
+                },
                 trailingIcon = { if (m == snap.overrideModel) Icon(Icons.Default.Check, null, tint = cs.primary) },
                 onClick = { pick(m) },
             )
@@ -1161,24 +1169,32 @@ private fun ModelSection(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
     var testing by remember { mutableStateOf(false) }
 
     Section("模型服务", null) {
-        val providers = listOf(Prefs.PROVIDER_ANTHROPIC to "Claude", Prefs.PROVIDER_OPENAI to "Chat 兼容", Prefs.PROVIDER_RESPONSES to "Responses")
+        val providers = listOf(Prefs.PROVIDER_ANTHROPIC to "Claude", Prefs.PROVIDER_DEEPSEEK to "DeepSeek",
+            Prefs.PROVIDER_OPENAI to "Chat 兼容", Prefs.PROVIDER_RESPONSES to "Responses")
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             providers.forEachIndexed { i, (id, label) ->
                 SegmentedButton(
                     selected = cfg.provider == id,
                     onClick = {
-                        var c = cfg.copy(provider = id)
-                        if (id == Prefs.PROVIDER_ANTHROPIC && c.baseUrl.isBlank()) {
-                            c = c.copy(baseUrl = "https://api.anthropic.com", model = c.model.ifBlank { "claude-opus-5-5" })
-                        } else if (id != Prefs.PROVIDER_ANTHROPIC && c.baseUrl == "https://api.anthropic.com") {
-                            c = c.copy(baseUrl = "", model = "")
+                        if (id != cfg.provider) {
+                            // Each provider keeps its own address/key/model. Save the current ones under their provider
+                            // first (settings from before 0.10 have no per-provider copy yet).
+                            Prefs.save(ctx, cfg)
+                            val p = Prefs.profile(ctx, id)
+                            setCfg(cfg.copy(provider = id, baseUrl = p.baseUrl, apiKey = p.apiKey, model = p.model, effort = p.effort))
+                            testResult = null
                         }
-                        setCfg(c)
                     },
                     shape = SegmentedButtonDefaults.itemShape(i, providers.size),
-                    label = { Text(label, maxLines = 1) },
+                    icon = {},
+                    label = { Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) },
                 )
             }
+        }
+        if (cfg.provider == Prefs.PROVIDER_DEEPSEEK) {
+            Spacer(Modifier.height(8.dp))
+            Text("在 platform.deepseek.com 创建 API Key。deepseek-flash 能看截图；deepseek-v4-pro 只看文字（仍可通过元素列表操作手机）。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.height(14.dp))
         OutlinedTextField(cfg.baseUrl, { setCfg(cfg.copy(baseUrl = it)) }, Modifier.fillMaxWidth(),
@@ -1200,7 +1216,7 @@ private fun ModelSection(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
                     scope.launch {
                         val r = withContext(Dispatchers.IO) { runCatching { Llm.listModels(cfg) } }
                         loadingModels = false
-                        r.onSuccess { models = it; Prefs.setCachedModels(ctx, it) }.onFailure { toast(ctx, "获取模型列表失败：${it.message}") }
+                        r.onSuccess { models = it.ids; Prefs.setCachedModels(ctx, cfg.provider, it.ids, it.textOnly, it.withImages) }.onFailure { toast(ctx, "获取模型列表失败：${it.message}") }
                     }
                 }) { Text(if (loadingModels) "获取中…" else "选择") }
             })

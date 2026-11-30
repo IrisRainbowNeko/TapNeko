@@ -147,8 +147,14 @@ class Agent(
         shellEnabled = config.allowShell && ShizukuShell.state() == ShizukuShell.State.READY
         log(if (shellEnabled) "Shizuku：可用" else "Shizuku：未启用")
 
-        val attachments = turn.images.mapNotNull { ChatStore.base64(it) }
-        if (turn.images.isNotEmpty()) log("🖼 附图 ${attachments.size} 张")
+        // Text-only models (e.g. deepseek-v4-pro) silently ignore images: don't send any, and say so.
+        val vision = !Prefs.isTextOnly(svc, config.model)
+        if (!vision) log("👁 ${config.model} 不支持图片输入：只发送元素列表，不发截图")
+        val attachments = if (vision) turn.images.mapNotNull { ChatStore.base64(it) } else emptyList()
+        if (turn.images.isNotEmpty()) {
+            if (vision) log("🖼 附图 ${attachments.size} 张")
+            else event("info", 0, "${config.model} 不支持图片，附图没有发送给模型", "换成支持图片的模型（如 deepseek-flash）再试")
+        }
         if (history.isNotEmpty()) log("💬 第 ${history.size + 1} 轮对话")
 
         val tools = PhoneTools.defs(shellEnabled)
@@ -200,8 +206,8 @@ class Agent(
             val state = if (reuseScreen) lastState!! else svc.reader.read(scale, svc.screenWidth, svc.screenHeight)
             lastState = state
             var image: String? = null
-            var shotNote = "未开启"
-            if (config.useScreenshot && !reuseScreen) {
+            var shotNote = if (vision) "未开启" else "当前模型不支持图片"
+            if (config.useScreenshot && vision && !reuseScreen) {
                 when (val s = svc.screenshot(state.elements.values)) {
                     is AgentService.Shot.Ok -> { image = s.jpegBase64; shotNote = "已附上（彩色框和数字是元素编号）" }
                     is AgentService.Shot.Failed -> shotNote = "不可用（${s.reason}）"

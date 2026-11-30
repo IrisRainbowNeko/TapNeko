@@ -4,7 +4,7 @@ import android.content.Context
 
 /** User settings, stored in plain SharedPreferences (personal-use app). */
 data class AgentConfig(
-    val provider: String,      // "anthropic", "openai" (chat/completions) or "responses"
+    val provider: String,      // "anthropic", "deepseek", "openai" (chat/completions) or "responses"
     val baseUrl: String,
     val apiKey: String,
     val model: String,
@@ -21,6 +21,31 @@ object Prefs {
     const val PROVIDER_ANTHROPIC = "anthropic"
     const val PROVIDER_OPENAI = "openai"
     const val PROVIDER_RESPONSES = "responses"
+    /** DeepSeek's OpenAI-format API (chat/completions with thinking + reasoning_content). */
+    const val PROVIDER_DEEPSEEK = "deepseek"
+
+    /** Address, key, model and effort saved separately for each provider, so switching back restores them. */
+    data class Profile(val baseUrl: String, val apiKey: String, val model: String, val effort: String)
+
+    private fun defaults(provider: String) = when (provider) {
+        PROVIDER_ANTHROPIC -> Profile("https://api.anthropic.com", "", "claude-opus-5-5", "")
+        PROVIDER_DEEPSEEK -> Profile("https://api.deepseek.com", "", "deepseek-flash", "")
+        else -> Profile("", "", "", "")
+    }
+
+    fun profile(ctx: Context, provider: String): Profile {
+        val p = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        if (p.contains("prof.$provider.baseUrl")) {
+            return Profile(p.getString("prof.$provider.baseUrl", "")!!, p.getString("prof.$provider.apiKey", "")!!,
+                p.getString("prof.$provider.model", "")!!, p.getString("prof.$provider.effort", "")!!)
+        }
+        // Settings saved before profiles existed belong to the provider that was selected then.
+        if (p.getString("provider", null) == provider) {
+            val c = load(ctx)
+            return Profile(c.baseUrl, c.apiKey, c.model, c.effort)
+        }
+        return defaults(provider)
+    }
 
     /** Ask the user before risky actions (pay/send/delete, shell commands that change things). */
     const val APPROVAL_ASK = "ask"
@@ -55,6 +80,10 @@ object Prefs {
             .putInt("maxSteps", c.maxSteps)
             .putBoolean("allowShell", c.allowShell)
             .putString("approvalMode", c.approvalMode)
+            .putString("prof.${c.provider}.baseUrl", c.baseUrl.trim())
+            .putString("prof.${c.provider}.apiKey", c.apiKey.trim())
+            .putString("prof.${c.provider}.model", c.model.trim())
+            .putString("prof.${c.provider}.effort", c.effort.trim())
             .apply()
     }
 
@@ -72,12 +101,29 @@ object Prefs {
         ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit().putString("currentConversation", id).apply()
     }
 
-    /** Model ids last fetched from the provider (for the per-conversation picker). */
-    fun cachedModels(ctx: Context): List<String> =
-        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).getString("cachedModels", "")!!
-            .split('\n').filter { it.isNotBlank() }
-
-    fun setCachedModels(ctx: Context, models: List<String>) {
-        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit().putString("cachedModels", models.joinToString("\n")).apply()
+    /** Model ids last fetched from the current provider (for the per-conversation picker). */
+    fun cachedModels(ctx: Context): List<String> {
+        val p = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        return p.getString("cachedModels.${load(ctx).provider}", "")!!.split('\n').filter { it.isNotBlank() }
     }
+
+    /** Stores a fetched model list; [textOnly] are the ones the provider says take no image input. */
+    fun setCachedModels(ctx: Context, provider: String, models: List<String>, textOnly: Set<String>, withImages: Set<String>) {
+        val p = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        val reported = textOnly + withImages
+        p.edit().putString("cachedModels.$provider", models.joinToString("\n"))
+            .putStringSet("textOnlyModels", (p.getStringSet("textOnlyModels", emptySet())!! - reported) + textOnly)
+            .putStringSet("imageModels", (p.getStringSet("imageModels", emptySet())!! - reported) + withImages)
+            .apply()
+    }
+
+    /** Models known not to accept images: as reported by a provider's model list, else the built-in list. */
+    fun isTextOnly(ctx: Context, model: String): Boolean {
+        val p = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
+        if (model in p.getStringSet("textOnlyModels", emptySet())!!) return true
+        if (model in p.getStringSet("imageModels", emptySet())!!) return false
+        return model in TEXT_ONLY_MODELS
+    }
+
+    private val TEXT_ONLY_MODELS = setOf("deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner")
 }

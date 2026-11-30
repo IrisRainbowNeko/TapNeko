@@ -23,6 +23,9 @@ object Llm {
         return when (c.provider) {
             Prefs.PROVIDER_ANTHROPIC -> AnthropicClient(c)
             Prefs.PROVIDER_RESPONSES -> OpenAiResponsesClient(c)
+            // DeepSeek speaks OpenAI chat/completions; its thinking mode needs reasoning_content sent back,
+            // which ChatSession always does.
+            Prefs.PROVIDER_DEEPSEEK -> OpenAiCompatClient(c.copy(baseUrl = c.baseUrl.ifBlank { DEEPSEEK_BASE }))
             else -> OpenAiCompatClient(c)
         }
     }
@@ -30,8 +33,13 @@ object Llm {
     /** Effort ladder shown on the slider; "" = let the API pick its default. */
     val EFFORT_LEVELS = listOf("", "low", "medium", "high", "xhigh", "max")
 
+    const val DEEPSEEK_BASE = "https://api.deepseek.com"
+
+    /** Model ids plus what the provider says about image input (DeepSeek reports input_modalities). */
+    data class ModelList(val ids: List<String>, val textOnly: Set<String>, val withImages: Set<String>)
+
     /** Fetches the model ids the configured endpoint offers (GET …/models), sorted. */
-    fun listModels(c: AgentConfig): List<String> {
+    fun listModels(c: AgentConfig): ModelList {
         if (c.apiKey.isBlank()) throw LlmException("还没有填写 API Key")
         val headers: Map<String, String>
         val url: String
@@ -41,7 +49,7 @@ object Llm {
             url = "$base/v1/models?limit=1000"
             headers = mapOf("x-api-key" to c.apiKey, "anthropic-version" to "2026-10-21")
         } else {
-            val base = c.baseUrl.trim().trimEnd('/')
+            val base = c.baseUrl.trim().trimEnd('/').ifEmpty { if (c.provider == Prefs.PROVIDER_DEEPSEEK) DEEPSEEK_BASE else "" }
                 .removeSuffix("/chat/completions").removeSuffix("/responses")
             if (base.isEmpty()) throw LlmException("还没有填写 API 地址")
             url = "$base/models"
@@ -50,16 +58,23 @@ object Llm {
         val resp = request("GET", url, headers, null)
         val data = resp.optJSONArray("data") ?: resp.optJSONArray("models")
             ?: throw LlmException("返回里没有模型列表: ${resp.toString().take(300)}")
+        val textOnly = HashSet<String>()
+        val withImages = HashSet<String>()
         val ids = (0 until data.length()).mapNotNull { i ->
             when (val item = data.opt(i)) {
-                is JSONObject -> item.optString("id").ifEmpty { item.optString("name") }.ifEmpty { null }
+                is JSONObject -> item.optString("id").ifEmpty { item.optString("name") }.ifEmpty { null }?.also { id ->
+                    item.optJSONArray("input_modalities")?.let { m ->
+                        val kinds = (0 until m.length()).map { m.optString(it) }
+                        if ("image" in kinds) withImages += id else textOnly += id
+                    }
+                }
                 is String -> item
                 else -> null
             }
         }.distinct()
         if (ids.isEmpty()) throw LlmException("模型列表是空的")
         // Anthropic lists newest first; keep that. Others: alphabetical.
-        return if (c.provider == Prefs.PROVIDER_ANTHROPIC) ids else ids.sorted()
+        return ModelList(if (c.provider == Prefs.PROVIDER_ANTHROPIC) ids else ids.sorted(), textOnly, withImages)
     }
 
     /** POST JSON with a couple of retries on 429/5xx/network errors. */
