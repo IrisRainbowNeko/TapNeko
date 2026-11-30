@@ -79,6 +79,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -286,6 +287,9 @@ private fun App(tick: Int) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) { Updater.maybeAutoCheck(ctx) }
+    UpdateDialog()
 
     BackHandler(enabled = showSettings) { showSettings = false }
     BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
@@ -1190,6 +1194,8 @@ private fun SettingsScreen(shizuku: ShizukuShell.State, cfg: AgentConfig, setCfg
 
         SshSection()
 
+        UpdateSection()
+
         Text(
             "屏幕内容（包括截图）会发送给你配置的模型服务。\nChat 兼容 = /chat/completions；Responses = OpenAI /responses。",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1417,5 +1423,110 @@ private fun Stepper(value: Int, min: Int, max: Int = Int.MAX_VALUE, step: Int, o
             modifier = Modifier.width(56.dp).onFocusChanged { if (!it.isFocused) text = "$value" },
         )
         TextButton(onClick = { onChange((value + step).coerceAtMost(max)) }, enabled = value < max) { Text("+", style = MaterialTheme.typography.titleMedium) }
+    }
+}
+
+
+// ---------------------------------------------------------------- updates
+
+@Composable
+private fun UpdateSection() {
+    val ctx = LocalContext.current
+    val st = Updater.state
+    var auto by remember { mutableStateOf(Updater.autoCheck(ctx)) }
+    Section("更新", "当前版本 ${Updater.currentVersion(ctx)}") {
+        Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("检查更新", style = MaterialTheme.typography.bodyLarge)
+                Text(when (st) {
+                    Updater.State.Idle -> "从 GitHub 获取最新版本"
+                    Updater.State.Checking -> "正在检查…"
+                    is Updater.State.UpToDate -> "已是最新版本（GitHub 上最新为 ${st.latest}）"
+                    is Updater.State.Available -> "有新版本 ${st.release.version}"
+                    is Updater.State.Downloading -> "正在下载 ${st.release.version}…"
+                    is Updater.State.Installing -> "等待你确认安装"
+                    is Updater.State.Failed -> st.message
+                }, style = MaterialTheme.typography.bodySmall,
+                    color = if (st is Updater.State.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            OutlinedButton(onClick = { Updater.check(ctx) },
+                enabled = st !is Updater.State.Checking && st !is Updater.State.Downloading) { Text("检查") }
+        }
+        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        SwitchRow("自动检查更新", "每天第一次打开时看看 GitHub 上有没有新版本", auto) { auto = it; Updater.setAutoCheck(ctx, it) }
+    }
+}
+
+private fun mb(bytes: Long) = "%.1f MB".format(bytes / 1048576.0)
+
+/** New version found, download progress, waiting for the installer, or a failed update. */
+@Composable
+private fun UpdateDialog() {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    when (val st = Updater.state) {
+        is Updater.State.Available -> {
+            val r = st.release
+            AlertDialog(
+                onDismissRequest = { Updater.dismiss() },
+                title = { Text("发现新版本 ${r.version}") },
+                text = {
+                    Column {
+                        Text("当前 ${Updater.currentVersion(ctx)} → ${r.version}" + if (r.apkSize > 0) " · ${mb(r.apkSize)}" else "",
+                            style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                        if (r.notes.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+                                Text(plain(r.notes).replace(Regex("(?m)^#+\\s*"), "").replace("`", ""),
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                },
+                confirmButton = { TextButton(onClick = { Updater.downloadAndInstall(ctx, r) }) { Text("下载并安装") } },
+                dismissButton = {
+                    TextButton(onClick = { if (st.auto) Updater.skip(ctx, r) else Updater.dismiss() }) {
+                        Text(if (st.auto) "跳过这个版本" else "以后再说")
+                    }
+                },
+            )
+        }
+        is Updater.State.Downloading -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text("正在下载 ${st.release.version}") },
+            text = {
+                Column {
+                    val total = st.total.takeIf { it > 0 }
+                    if (total != null) LinearProgressIndicator(progress = { (st.done.toFloat() / total).coerceIn(0f, 1f) }, Modifier.fillMaxWidth())
+                    else LinearProgressIndicator(Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    Text(mb(st.done) + (total?.let { " / " + mb(it) } ?: ""), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { Updater.dismiss() }) { Text("取消") } },
+        )
+        is Updater.State.Installing -> AlertDialog(
+            onDismissRequest = { Updater.dismiss() },
+            title = { Text("安装 ${st.release.version}") },
+            text = { Text("下载完成，校验通过。请在系统弹出的窗口里确认安装；安装后 TapNeko 会重新启动。") },
+            confirmButton = { TextButton(onClick = { Updater.dismiss() }) { Text("好的") } },
+        )
+        is Updater.State.Failed -> if (st.release != null) AlertDialog(
+            onDismissRequest = { Updater.dismiss() },
+            title = { Text("更新没有完成") },
+            text = { Text(st.message + "\n\n也可以在浏览器里打开 GitHub 发布页手动下载。") },
+            confirmButton = { TextButton(onClick = { Updater.downloadAndInstall(ctx, st.release) }) { Text("重试") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(st.release.page))) }
+                        Updater.dismiss()
+                    }) { Text("打开发布页") }
+                    TextButton(onClick = { Updater.dismiss() }) { Text("关闭") }
+                }
+            },
+        )
+        else -> {}
     }
 }
