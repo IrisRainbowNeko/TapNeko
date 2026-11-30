@@ -92,6 +92,12 @@ object VirtualScreen {
     /** Starts [component] ("pkg/.Activity") on the background screen. Returns an error message or null. */
     suspend fun launch(ctx: Context, pkg: String, component: String): String? {
         if (!active) return "background screen is not running"
+        // Bring the app's other tasks along (the caller already asked if it's visible on the user's screen):
+        // a page it opens later may land in one of them, and that one would open on the user's screen.
+        val list = ShizukuShell.exec(ctx, "am stack list | grep -E '^RootTask|taskId=' | grep -B1 'taskId=[0-9]*: $pkg/'")
+        Regex("RootTask id=(\\d+)[^\\n]*displayId=0\\b").findAll(list).forEach {
+            ShizukuShell.exec(ctx, "am display move-stack ${it.groupValues[1]} $displayId")
+        }
         val out = ShizukuShell.exec(ctx, "am start --display $displayId -a android.intent.action.MAIN " +
                 "-c android.intent.category.LAUNCHER -f 0x10200000 -n '$component'")
         if (!out.startsWith("exit=0") || out.contains("Error")) return out.substringAfter('\n').trim().take(300)

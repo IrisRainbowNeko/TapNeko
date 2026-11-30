@@ -42,6 +42,10 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
     private var resultRoot: View? = null
     /** Background mode: the floating preview shows progress; the panel only appears to ask the user something. */
     private var background = false
+    /** Our chat is on screen: it shows the progress itself, so the panel steps aside. */
+    private var appInFront = false
+    /** The panel is asking the user something (confirm / question) and must stay visible. */
+    private var asking = false
 
     private fun dp(v: Int) = (v * service.resources.displayMetrics.density).toInt()
     private fun dpf(v: Int) = v * service.resources.displayMetrics.density
@@ -157,10 +161,12 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
         enableDrag(head, root!!, params)
         enableDrag(statusView, root!!, params)
         wm.addView(root, params)
+        refreshPanel()
     }
 
     fun hide() {
         background = false
+        asking = false
         pendingConfirm?.complete(false)
         pendingConfirm = null
         root?.let { runCatching { wm.removeView(it) } }
@@ -243,19 +249,34 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
     }
 
     fun setStatus(text: String) {
-        if (previewRunning()) previewStatus?.text = text
+        if (previewRunning()) {
+            previewStatus?.text = text
+            // "第 3 步：思考中…" → "第 3 步" for the collapsed bubble.
+            previewShort = text.lineSequence().first().substringBefore('：').take(12)
+            updatePreviewTitle()
+        }
         if (root == null) return
         statusView.text = text
     }
 
     fun setBackground(on: Boolean) {
         background = on
-        root?.visibility = if (on) View.GONE else View.VISIBLE
+        refreshPanel()
     }
 
-    /** In background mode the panel is only on screen while it asks the user something. */
+    fun setAppInFront(on: Boolean) {
+        appInFront = on
+        refreshPanel()
+    }
+
+    /** In background mode, or while our chat is in front, the panel is only on screen while it asks the user something. */
     private fun panelNeeded(needed: Boolean) {
-        if (background) root?.visibility = if (needed) View.VISIBLE else View.GONE
+        asking = needed
+        refreshPanel()
+    }
+
+    private fun refreshPanel() {
+        root?.visibility = if (asking || (!background && !appInFront)) View.VISIBLE else View.GONE
     }
 
     /** Let injected gestures fall through the panel while [block] runs. */
@@ -266,8 +287,11 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
         runCatching { wm.updateViewLayout(r, params) }
     }
 
+    /** Hide the panel from our own screenshots (leaves it alone while it's stepped aside). */
     fun setVisible(visible: Boolean) {
-        root?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        val r = root ?: return
+        if (r.visibility == View.GONE) return
+        r.visibility = if (visible) View.VISIBLE else View.INVISIBLE
     }
 
     /** Shows Allow / Deny; returns the user's choice. */
@@ -369,6 +393,13 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
     private var previewImage: ImageView? = null
     private var previewStatus: TextView? = null
     private var previewButtons: LinearLayout? = null
+    private var previewTitle: TextView? = null
+    private var previewToggle: TextView? = null
+    private var previewParams: WindowManager.LayoutParams? = null
+    private var previewWidth = 0
+    /** Collapsed to a small bubble (no picture): kept for the whole service lifetime, across tasks. */
+    private var previewCollapsed = false
+    private var previewShort = "准备中"
     private var previewRunning: () -> Boolean = { false }
     private var previewActions: Triple<() -> Unit, () -> Unit, () -> Unit>? = null
     private var shownFrame = -1L
@@ -398,6 +429,18 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
         val ratio = if (VirtualScreen.width > 0) VirtualScreen.height.toFloat() / VirtualScreen.width else 2.2f
         val title = TextView(service).apply {
             text = "后台屏幕"; textSize = 11f; typeface = medium; setTextColor(LAVENDER)
+            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
+        }
+        val toggle = TextView(service).apply {
+            text = "—"; textSize = 12f; setTextColor(SUBTLE); setPadding(dp(8), 0, dp(2), 0)
+        }
+        val head = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(appIcon(16))
+            addView(title)
+            addView(toggle)
         }
         val image = ImageView(service).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -420,7 +463,7 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
             background = cardBackground().apply { cornerRadius = dpf(16) }
             elevation = dpf(8)
             setPadding(dp(8), dp(8), dp(8), dp(8))
-            addView(title)
+            addView(head)
             addView(image)
             addView(status)
             addView(buttons)
@@ -436,11 +479,14 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
             // Upper right: clear of the input box and send button, also with the keyboard open.
             y = (m.heightPixels * 0.11).toInt()
         }
-        enableDrag2d(title, card, lp)
-        enableDrag2d(image, card, lp)
+        // Tap the header or the picture to collapse / expand; drag either to move the window.
+        enableDrag2d(head, card, lp) { setPreviewCollapsed(!previewCollapsed) }
+        enableDrag2d(image, card, lp) { setPreviewCollapsed(true) }
         wm.addView(card, lp)
         preview = card; previewImage = image; previewStatus = status; previewButtons = buttons
+        previewTitle = title; previewToggle = toggle; previewParams = lp; previewWidth = w
         shownFrame = -1L; shownRunning = null
+        setPreviewCollapsed(previewCollapsed)
         handler.post(ticker)
     }
 
@@ -448,6 +494,31 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
         handler.removeCallbacks(ticker)
         preview?.let { runCatching { wm.removeView(it) } }
         preview = null; previewImage = null; previewStatus = null; previewButtons = null
+        previewTitle = null; previewToggle = null; previewParams = null
+    }
+
+    /** Collapsed: just a small bubble with the step, for when the user doesn't want to watch (a video, say). */
+    private fun setPreviewCollapsed(collapsed: Boolean) {
+        previewCollapsed = collapsed
+        val card = preview ?: return
+        val lp = previewParams ?: return
+        val v = if (collapsed) View.GONE else View.VISIBLE
+        previewImage?.visibility = v
+        previewStatus?.visibility = v
+        previewButtons?.visibility = v
+        previewToggle?.visibility = v
+        lp.width = if (collapsed) WindowManager.LayoutParams.WRAP_CONTENT else previewWidth
+        (previewTitle?.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.width = if (collapsed) LinearLayout.LayoutParams.WRAP_CONTENT else 0
+            it.weight = if (collapsed) 0f else 1f
+        }
+        updatePreviewTitle()
+        if (collapsed) { previewImage?.setImageDrawable(null); shownFrame = -1L }
+        runCatching { wm.updateViewLayout(card, lp) }
+    }
+
+    private fun updatePreviewTitle() {
+        previewTitle?.text = if (previewCollapsed) "后台 · $previewShort" else "后台屏幕"
     }
 
     private fun tickPreview() {
@@ -464,7 +535,10 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
                 if (!running) row.addView(smallPill("关闭", Pill.PRIMARY, onClose))
             }
             if (!running) previewStatus?.text = "空闲 · 可继续对话，或点「前台」接手"
+            previewShort = if (running) "运行中" else "空闲"
+            updatePreviewTitle()
         }
+        if (previewCollapsed) return
         val img = previewImage ?: return
         // Locked phone: whatever the agent has open must not show on the lock screen.
         val locked = service.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
@@ -496,13 +570,18 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
     }
 
     /** Drag in both directions; [lp] uses gravity END, so x grows to the left. */
-    private fun enableDrag2d(handle: View, window: View, lp: WindowManager.LayoutParams) {
+    private fun enableDrag2d(handle: View, window: View, lp: WindowManager.LayoutParams, onTap: () -> Unit) {
         var sx = 0; var sy = 0
         var tx = 0f; var ty = 0f
+        var moved = false
+        val slop = android.view.ViewConfiguration.get(service).scaledTouchSlop
         handle.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { sx = lp.x; sy = lp.y; tx = e.rawX; ty = e.rawY; true }
+                MotionEvent.ACTION_DOWN -> { sx = lp.x; sy = lp.y; tx = e.rawX; ty = e.rawY; moved = false; true }
+                MotionEvent.ACTION_UP -> { if (!moved) onTap(); true }
                 MotionEvent.ACTION_MOVE -> {
+                    if (!moved && Math.hypot((e.rawX - tx).toDouble(), (e.rawY - ty).toDouble()) < slop) return@setOnTouchListener true
+                    moved = true
                     lp.x = (sx - (e.rawX - tx)).toInt().coerceAtLeast(0)
                     lp.y = (sy + (e.rawY - ty)).toInt().coerceAtLeast(0)
                     runCatching { wm.updateViewLayout(window, lp) }

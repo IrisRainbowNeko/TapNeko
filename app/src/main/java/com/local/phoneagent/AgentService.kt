@@ -112,7 +112,8 @@ class AgentService : AccessibilityService() {
                 onMain {
                     overlay.hide()
                     // A user-pressed Stop needs no summary; everything else gets a result card.
-                    if (!a.stoppedByUser) {
+                    // No card over our own chat: the result is right there.
+                    if (!a.stoppedByUser && !MainActivity.inFront()) {
                         overlay.showResult(a.status, a.task, a.resultMessage ?: "") { openReplyScreen() }
                     }
                 }

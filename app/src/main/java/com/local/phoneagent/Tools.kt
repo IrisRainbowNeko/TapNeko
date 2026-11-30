@@ -7,7 +7,7 @@ import org.json.JSONObject
 object PhoneTools {
 
     /** Actions that may change what is on screen; later UI actions in the same turn are skipped. */
-    val SCREEN_CHANGING = setOf("tap", "tap_xy", "long_press", "scroll", "swipe", "system_button", "open_app", "shell")
+    val SCREEN_CHANGING = setOf("tap", "tap_xy", "long_press", "scroll", "swipe", "system_button", "open_app", "shell", "show_chat")
 
     /** Actions that act on the UI (skipped once the screen may have changed this turn). */
     val UI_ACTIONS = SCREEN_CHANGING + setOf("input", "done")
@@ -28,7 +28,7 @@ object PhoneTools {
     private val sensitive = "sensitive" to bool("Whether this action is hard to undo: paying, transferring money, placing an order, " +
             "sending a message/email, publishing, deleting data, etc.")
 
-    fun defs(shell: Boolean, sshHosts: List<String> = emptyList()): List<ToolDef> = buildList {
+    fun defs(shell: Boolean, sshHosts: List<String> = emptyList(), chat: Boolean = false): List<ToolDef> = buildList {
         add(ToolDef("tap", "Tap the element with this index in the screen element list (the colored box with the same number on the screenshot).",
             obj("index" to int("Element index"), sensitive, required = listOf("index"))))
         add(ToolDef("tap_xy", "Tap a coordinate. Use only when the target is visible on the screenshot but missing from the element list. " +
@@ -52,6 +52,12 @@ object PhoneTools {
             obj("button" to enum("Button", "back", "home", "recents", "notifications"), required = listOf("button"))))
         add(ToolDef("open_app", "Launch an app by name. Faster than looking for its icon on the home screen.",
             obj("app" to str("App name as shown on the phone, e.g. Settings, 微信, Chrome"), required = listOf("app"))))
+        if (chat) {
+            add(ToolDef("show_chat", "Bring the TapNeko chat to the front of the phone screen, so the user can follow your progress " +
+                    "there instead of looking at whatever app you left open. Use it when you are done with the phone UI and the rest of " +
+                    "the task doesn't need the screen (e.g. only ssh or shell commands). Not needed right before done. After it you " +
+                    "can't see the phone UI; call open_app to use the phone again.", obj()))
+        }
         add(ToolDef("wait", "Wait for a page to load.",
             obj("seconds" to num("Seconds, 0.5 to 15"), required = listOf("seconds"))))
         add(ToolDef("update_plan", "Record or update the task plan and notes. Call it once at the start of a multi-step task, and update it " +

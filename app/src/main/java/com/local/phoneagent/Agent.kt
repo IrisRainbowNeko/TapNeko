@@ -77,6 +77,8 @@ class Agent(
     var plan: List<String> = emptyList(); private set
     var planCurrent = 0; private set
     private var notes = ""
+    /** Whether an ssh result already suggested show_chat this task. */
+    private var chatNudged = false
 
     /** What the agent is doing right now (same text as the floating panel), for the app's task screen. */
     @Volatile var currentStatus = ""; private set
@@ -176,7 +178,8 @@ class Agent(
         }
         if (history.isNotEmpty()) log("💬 第 ${history.size + 1} 轮对话")
 
-        val tools = PhoneTools.defs(shellEnabled, sshHosts.map { it.name })
+        // show_chat only makes sense on the user's screen; the background screen never covers the chat.
+        val tools = PhoneTools.defs(shellEnabled, sshHosts.map { it.name }, chat = !background)
         val system = systemPrompt(config.provider, shellEnabled, sshHosts, background)
         var session = client.session(system, tools)
         var segment = 1
@@ -233,7 +236,8 @@ class Agent(
             lastState = state
             var image: String? = null
             var shotNote = if (vision) "off" else "not sent (the current model does not accept images)"
-            if (config.useScreenshot && vision && !reuseScreen && !sameScreen) {
+            val chatInFront = !svc.background && MainActivity.inFront()
+            if (config.useScreenshot && vision && !reuseScreen && !sameScreen && !chatInFront) {
                 when (val s = svc.screenshot(state.elements.values)) {
                     is AgentService.Shot.Ok -> { image = s.jpegBase64; shotNote = "attached (the colored boxes and numbers are element indexes)" }
                     is AgentService.Shot.Failed -> shotNote = "unavailable (${s.reason})"
@@ -249,6 +253,8 @@ class Agent(
             }
             if (!reuseScreen && !sameScreen) recentScreens.addLast(sig); while (recentScreens.size > 6) recentScreens.removeFirst()
             loopWarning()?.let { warnings += it }
+            if (chatInFront && !reuseScreen) warnings += "The TapNeko chat is in front (the user follows your progress there), so the " +
+                    "element list shows nothing of the phone. Continue with ssh/shell, or call open_app if you need the phone UI again."
             nudge?.let { warnings += it; nudge = null }
             lastScreenSig = sig
 
@@ -496,6 +502,7 @@ class Agent(
             "swipe" -> "滑动 (${a.optInt("x1")},${a.optInt("y1")})→(${a.optInt("x2")},${a.optInt("y2")})"
             "system_button" -> BUTTON_CN[a.optString("button")] ?: "系统按键 ${a.optString("button")}"
             "open_app" -> "打开应用「${a.optString("app")}」"
+            "show_chat" -> "回到 TapNeko 对话页"
             "wait" -> "等待 ${a.optDouble("seconds", 2.0)} 秒"
             "update_plan" -> "更新计划"
             "ask_user" -> "询问用户：${a.optString("question")}"
@@ -525,6 +532,7 @@ class Agent(
             "swipe" -> "swipe ${xy("x1", "y1")}→${xy("x2", "y2")}"
             "system_button" -> "system_button ${a.optString("button")}"
             "open_app" -> "open_app \"${a.optString("app")}\""
+            "show_chat" -> "show_chat"
             "wait" -> "wait ${a.optDouble("seconds", 2.0)}s"
             "update_plan" -> "update_plan"
             "ask_user" -> "ask_user: ${a.optString("question")}"
@@ -603,11 +611,24 @@ class Agent(
                 else -> "button must be back/home/recents/notifications" to true
             }
             "open_app" -> openApp(a.optString("app"))
+            "show_chat" -> {
+                svc.openReplyScreen()
+                delay(700)
+                "The TapNeko chat is in front now; the user can follow along there." to false
+            }
             "wait" -> { delay((a.optDouble("seconds", 2.0).coerceIn(0.5, 15.0) * 1000).toLong()); "Waited" to false }
             "update_plan" -> updatePlan(a) to false
             "ask_user" -> askUser(a.optString("question").ifBlank { "需要你的帮助" }, parseOptions(a)) to false
             "shell" -> runShell(a.optString("command").trim())
-            "ssh" -> runSsh(a)
+            "ssh" -> runSsh(a).let { (out, err) ->
+                // The prompt alone rarely gets the model to leave the app first; remind it once, right when it matters.
+                if (chatNudged || svc.background || MainActivity.inFront()) out to err
+                else {
+                    chatNudged = true
+                    "$out\n\n(The TapNeko chat is not on the phone screen. If you don't need the phone UI any more, " +
+                            "call show_chat now so the user can follow the rest in the TapNeko chat.)" to err
+                }
+            }
             "done" -> {
                 val ok = a.optBoolean("success", true)
                 val msg = a.optString("message").ifBlank { if (ok) "任务完成" else "任务未完成" }
@@ -1000,6 +1021,8 @@ Output only one JSON object: {"decision":"allow|deny|ask_user","reason":"one sen
                     }
                 }
                 append(SSH_PROMPT)
+                if (!background) append("\n- When you're done with the phone UI and only ssh work is left, call show_chat first so the " +
+                        "user can watch the progress in the chat instead of the app you left open.")
             }
         }
 

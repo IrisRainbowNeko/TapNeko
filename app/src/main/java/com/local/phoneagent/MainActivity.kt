@@ -170,12 +170,14 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         resumed = java.lang.ref.WeakReference(this)
+        AgentService.instance?.let { s -> s.onMain { s.overlay.setAppInFront(true) } }
         AgentBus.add(listener)
         tick++
     }
 
     override fun onPause() {
         if (resumed?.get() === this) resumed = null
+        AgentService.instance?.let { s -> s.onMain { s.overlay.setAppInFront(false) } }
         AgentBus.remove(listener)
         super.onPause()
     }
@@ -185,6 +187,9 @@ class MainActivity : ComponentActivity() {
 
         /** Moves our UI out of the way so a task on the user's screen sees the phone, not TapNeko. Main thread. */
         fun stepAside() { resumed?.get()?.moveTaskToBack(true) }
+
+        /** True while our chat UI is on the user's screen. */
+        fun inFront() = resumed?.get() != null
     }
 }
 
