@@ -131,4 +131,7 @@
         <item quantity="one">🖼 %1$d attached image</item>
         <item quantity="other">🖼 %1$d attached images</item>
     </plurals>
+    <string name="ag_quoted">“%1$s”</string>
+    <string name="ag_desc_run_steps">Run %1$d steps: %2$s</string>
+    <string name="ag_status_run_step">Step %1$d: %2$d/%3$d %4$s</string>
 </resources>

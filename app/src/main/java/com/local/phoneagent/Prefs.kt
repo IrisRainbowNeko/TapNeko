@@ -4,7 +4,7 @@ import android.content.Context
 
 /** User settings, stored in plain SharedPreferences (personal-use app). */
 data class AgentConfig(
-    val provider: String,      // "anthropic", "deepseek", "openai" (chat/completions) or "responses"
+    val provider: String,      // "anthropic", "deepseek", "grok", "openai" (chat/completions) or "responses"
     val baseUrl: String,
     val apiKey: String,
     val model: String,
@@ -24,6 +24,8 @@ object Prefs {
     const val PROVIDER_RESPONSES = "responses"
     /** DeepSeek's OpenAI-format API (chat/completions with thinking + reasoning_content). */
     const val PROVIDER_DEEPSEEK = "deepseek"
+    /** xAI Grok through its OpenAI-format chat/completions (also what Grok gateways usually offer). */
+    const val PROVIDER_GROK = "grok"
 
     /** Address, key, model and effort saved separately for each provider, so switching back restores them. */
     data class Profile(val baseUrl: String, val apiKey: String, val model: String, val effort: String)
@@ -31,6 +33,7 @@ object Prefs {
     private fun defaults(provider: String) = when (provider) {
         PROVIDER_ANTHROPIC -> Profile("https://api.anthropic.com", "", "claude-opus-5-5", "")
         PROVIDER_DEEPSEEK -> Profile("https://api.deepseek.com", "", "deepseek-flash", "")
+        PROVIDER_GROK -> Profile(Llm.GROK_BASE, "", "grok-4.7", "low")
         else -> Profile("", "", "", "")
     }
 

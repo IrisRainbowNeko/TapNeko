@@ -26,6 +26,9 @@ object Llm {
             // DeepSeek speaks OpenAI chat/completions; its thinking mode needs reasoning_content sent back,
             // which ChatSession always does.
             Prefs.PROVIDER_DEEPSEEK -> OpenAiCompatClient(c.copy(baseUrl = c.baseUrl.ifBlank { DEEPSEEK_BASE }))
+            // Grok: chat/completions works on xAI and on Grok gateways alike (some gateways can't take the
+            // Responses API's stateless tool-result turns); reasoning_content is replayed like DeepSeek's.
+            Prefs.PROVIDER_GROK -> OpenAiCompatClient(c.copy(baseUrl = c.baseUrl.ifBlank { GROK_BASE }))
             else -> OpenAiCompatClient(c)
         }
     }
@@ -43,7 +46,11 @@ object Llm {
      */
     fun effortLevels(ctx: android.content.Context, provider: String, model: String): List<String> {
         val supported = Prefs.effortLevels(ctx, model)
-            ?: if (provider == Prefs.PROVIDER_DEEPSEEK) DEEPSEEK_EFFORTS else return EFFORT_LEVELS
+            ?: when (provider) {
+                Prefs.PROVIDER_DEEPSEEK -> DEEPSEEK_EFFORTS
+                Prefs.PROVIDER_GROK -> grokEfforts(model)
+                else -> return EFFORT_LEVELS
+            }
         val sorted = supported.distinct().sortedBy { EFFORT_ORDER.indexOf(it).let { i -> if (i < 0) 99 else i } }
         val withOff = if (provider == Prefs.PROVIDER_DEEPSEEK && "none" !in sorted) listOf("none") + sorted else sorted
         return listOf("") + withOff
@@ -61,6 +68,14 @@ object Llm {
     }
 
     const val DEEPSEEK_BASE = "https://api.deepseek.com"
+    const val GROK_BASE = "https://api.x.ai/v1"
+
+    /** xAI's documented reasoning_effort values when the API doesn't list them (grok-4.3 can turn thinking off). */
+    private fun grokEfforts(model: String): List<String> = when {
+        model.startsWith("grok-4.3") -> listOf("none", "low", "medium")
+        model.startsWith("grok-4.5") -> listOf("low", "medium", "high")
+        else -> listOf("low", "medium", "high", "xhigh")
+    }
 
     /** Model ids plus what the provider says about image input (DeepSeek reports input_modalities). */
     data class ModelList(
@@ -80,7 +95,9 @@ object Llm {
             url = "$base/v1/models?limit=1000"
             headers = mapOf("x-api-key" to c.apiKey, "anthropic-version" to "2026-10-21")
         } else {
-            val base = c.baseUrl.trim().trimEnd('/').ifEmpty { if (c.provider == Prefs.PROVIDER_DEEPSEEK) DEEPSEEK_BASE else "" }
+            val base = c.baseUrl.trim().trimEnd('/').ifEmpty {
+                when (c.provider) { Prefs.PROVIDER_DEEPSEEK -> DEEPSEEK_BASE; Prefs.PROVIDER_GROK -> GROK_BASE; else -> "" }
+            }
                 .removeSuffix("/chat/completions").removeSuffix("/responses")
             if (base.isEmpty()) throw LlmException(Res.str(R.string.llm_err_no_base_url))
             url = "$base/models"
@@ -101,6 +118,10 @@ object Llm {
                     }
                     item.optJSONObject("effort")?.optJSONArray("supported_levels")?.let { l ->
                         efforts[id] = (0 until l.length()).map { l.optString(it) }.filter { it.isNotBlank() }
+                    }
+                    // Some gateways (e.g. for Grok) list them as reasoningEfforts: [{"value": "low", …}, …]
+                    item.optJSONArray("reasoningEfforts")?.let { l ->
+                        efforts[id] = (0 until l.length()).map { l.optJSONObject(it)?.optString("value") ?: l.optString(it) }.filter { it.isNotBlank() }
                     }
                 }
                 is String -> item

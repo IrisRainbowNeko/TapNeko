@@ -184,7 +184,7 @@ description: one sentence saying when to use this skill
 app: the main app it is about, as its name appears on the phone (omit the line if none)
 ---
 then the body, in the same language as the user's task:
-- the steps that worked, as a short numbered list, naming the on-screen buttons and menus exactly as they appear, and the tools to use (for example open_app, scroll_to, drag, open_settings, wait_for);
+- the steps that worked, as a short numbered list, naming the on-screen buttons and menus exactly as they appear, and the tools to use (for example open_app, scroll_to, drag, open_settings, wait_for); where a stretch of steps always goes the same way, say it can be done with run_steps, giving the on-screen texts to tap;
 - what did not work or wasted steps, and how to avoid it;
 - what to check before finishing.
 

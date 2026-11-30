@@ -122,6 +122,7 @@
     <string name="m_loading">获取中…</string>
     <string name="m_choose">选择</string>
     <string name="m_reasoning_effort">推理强度</string>
+    <string name="m_grok_hint">在 console.x.ai 创建 API Key，也可以填兼容 OpenAI chat/completions 格式的 Grok 转发地址。手机任务用「低」思考强度会快很多。</string>
     <string name="m_deepseek_effort_hint">DeepSeek 只有低 / 高 / 极限三档，默认为高；「不思考」会关闭思考，更快更省。</string>
     <string name="m_connected">连接成功：%1$s</string>
     <string name="m_failed">失败</string>

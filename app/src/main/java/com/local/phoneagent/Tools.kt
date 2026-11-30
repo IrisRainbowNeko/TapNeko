@@ -8,13 +8,17 @@ object PhoneTools {
 
     /** Actions that may change what is on screen; later UI actions in the same turn are skipped. */
     val SCREEN_CHANGING = setOf("tap", "tap_xy", "long_press", "scroll", "swipe", "system_button", "open_app", "shell", "show_chat", "hide_chat",
-        "drag", "scroll_to", "wait_for", "open_link", "open_settings")
+        "drag", "scroll_to", "wait_for", "open_link", "open_settings", "run_steps")
 
     /** Tools that neither change nor need a fresh look at the screen (a turn of only these reuses the last screen). */
     val NO_SCREEN = setOf("update_plan", "use_skill", "list_apps")
 
     /** Actions that act on the UI (skipped once the screen may have changed this turn). */
     val UI_ACTIONS = SCREEN_CHANGING + setOf("input", "done")
+
+    const val MAX_STEPS = 12
+    val STEP_ACTIONS = listOf("tap", "long_press", "input", "wait_for", "wait_gone", "scroll_to", "back", "home",
+        "open_app", "open_link", "open_settings", "wait")
 
     private fun obj(vararg props: Pair<String, JSONObject>, required: List<String> = emptyList()) = JSONObject()
         .put("type", "object")
@@ -65,6 +69,29 @@ object PhoneTools {
                 "hold_ms" to int("Hold before moving, default 700 (0 for a plain slider drag)"),
                 "duration_ms" to int("Movement time, default 700"),
                 "end_hold_ms" to int("Hold at the end before releasing, default 400"), sensitive)))
+        add(ToolDef("run_steps", "Do several steps in a row in one turn, when you already know the way (from a skill, or a path you " +
+                "are sure of, like Settings → Display → Brightness). Each step finds its target by its on-screen text and waits for it " +
+                "to appear (up to timeout), so steps work across screen changes; element indexes are not used, except in step 1. The run " +
+                "stops at the first step that fails or whose target or expected text doesn't show up, and reports which steps ran, so " +
+                "you can look at the new screen and continue. Don't use it to explore screens you haven't seen.",
+            obj("steps" to JSONObject().put("type", "array").put("description", "The steps in order, at most $MAX_STEPS")
+                    .put("items", obj(
+                        "action" to enum("What to do", *STEP_ACTIONS.toTypedArray()),
+                        "text" to str("tap/long_press: text or description of the element; wait_for/wait_gone/scroll_to: text to look " +
+                                "for; input: the text to type (case-insensitive, part of the label is enough)"),
+                        "index" to int("Step 1 only: element index from the current list, instead of text (for icons without text)"),
+                        "field" to str("input: label or hint of the text field to type into (default: the focused field)"),
+                        "submit" to bool("input: press Enter/Search after typing"),
+                        "app" to str("open_app: app name"), "url" to str("open_link: the link"),
+                        "page" to str("open_settings: settings page (as in open_settings)"),
+                        "package" to str("open_settings: package for app_details / app_notifications"),
+                        "direction" to enum("scroll_to: direction, default down", "up", "down", "left", "right"),
+                        "seconds" to num("wait: seconds, 0.5 to 5"),
+                        "timeout" to num("Seconds to wait for this step's target (or for wait_for), default 5, max 15"),
+                        "expect" to str("Optional: text that must be on screen after this step (waits up to timeout); the run " +
+                                "stops if it doesn't appear"),
+                        sensitive, required = listOf("action"))),
+                required = listOf("steps"))))
         add(ToolDef("swipe", "Custom swipe, e.g. for edge swipes or flicking. It does not hold first; to move an item, use drag.",
             obj("x1" to int("Start X"), "y1" to int("Start Y"), "x2" to int("End X"), "y2" to int("End Y"),
                 "duration_ms" to int("Duration in ms, default 400"), required = listOf("x1", "y1", "x2", "y2"))))

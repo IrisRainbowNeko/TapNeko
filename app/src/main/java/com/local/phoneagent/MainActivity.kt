@@ -1279,7 +1279,7 @@ private fun ModelSection(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
     var testing by remember { mutableStateOf(false) }
 
     Section(stringResource(R.string.m_model_service), null) {
-        val providers = listOf(Prefs.PROVIDER_ANTHROPIC to "Claude", Prefs.PROVIDER_DEEPSEEK to "DeepSeek",
+        val providers = listOf(Prefs.PROVIDER_ANTHROPIC to "Claude", Prefs.PROVIDER_DEEPSEEK to "DeepSeek", Prefs.PROVIDER_GROK to "Grok",
             Prefs.PROVIDER_OPENAI to stringResource(R.string.m_provider_chat), Prefs.PROVIDER_RESPONSES to "Responses")
         // Chips wrap onto a second line on narrow screens (segmented buttons truncated "DeepSeek" at 360dp).
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1306,6 +1306,11 @@ private fun ModelSection(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
         if (cfg.provider == Prefs.PROVIDER_DEEPSEEK) {
             Spacer(Modifier.height(8.dp))
             Text(stringResource(R.string.m_deepseek_hint),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (cfg.provider == Prefs.PROVIDER_GROK) {
+            Spacer(Modifier.height(8.dp))
+            Text(stringResource(R.string.m_grok_hint),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.height(14.dp))

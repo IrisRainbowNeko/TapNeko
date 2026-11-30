@@ -386,6 +386,7 @@ class Agent(
         "drag" -> listOf("from_index", "from_x", "from_y", "to_index", "to_x", "to_y").joinToString(",") { c.args.optInt(it, -1).toString() }
         "scroll_to", "wait_for" -> c.args.optString("text") + c.args.optString("direction")
         "open_link" -> c.args.optString("url")
+        "run_steps" -> c.args.optJSONArray("steps")?.toString()?.hashCode()?.toString() ?: ""
         "open_settings" -> c.args.optString("page") + c.args.optString("package")
         "shell" -> c.args.optString("command")
         "ssh" -> c.args.optString("host") + ":" + c.args.optString("command")
@@ -529,6 +530,7 @@ class Agent(
                     a.optString("package").let { if (it.isNotBlank()) Res.str(R.string.ag_paren_suffix, it) else "" }
             "list_apps" -> Res.str(R.string.ag_desc_list_apps) + a.optString("query").let { if (it.isNotBlank()) Res.str(R.string.ag_paren_suffix, it) else "" }
             "use_skill" -> Res.str(R.string.ag_desc_use_skill, a.optString("name"))
+            "run_steps" -> stepList(a).let { st -> Res.str(R.string.ag_desc_run_steps, st.size, st.joinToString(" → ") { stepDesc(it, s) }) }
             "show_chat" -> Res.str(R.string.ag_desc_show_chat)
             "hide_chat" -> Res.str(R.string.ag_desc_hide_chat)
             "wait" -> Res.str(R.string.ag_desc_wait, a.optDouble("seconds", 2.0).toString())
@@ -567,6 +569,7 @@ class Agent(
             "open_settings" -> "open_settings ${a.optString("page")} ${a.optString("package")}".trim()
             "list_apps" -> "list_apps ${a.optString("query")}".trim()
             "use_skill" -> "use_skill \"${a.optString("name")}\""
+            "run_steps" -> "run_steps: " + stepList(a).joinToString(" → ") { stepForModel(it, s) }
             "show_chat" -> "show_chat"
             "hide_chat" -> "hide_chat"
             "wait" -> "wait ${a.optDouble("seconds", 2.0)}s"
@@ -591,7 +594,7 @@ class Agent(
 
     /** What the chat's agent view shows under an action: command output and errors, not routine confirmations. */
     private fun uiDetail(tool: String, out: String, isError: Boolean): String? =
-        if (isError || tool == "shell" || tool == "ssh" || tool == "list_apps") out.take(400) else null
+        if (isError || tool == "shell" || tool == "ssh" || tool == "list_apps" || tool == "run_steps") out.take(600) else null
 
     /** Runs one tool call. Returns (output for the model, isError). */
     private suspend fun execute(c: ToolCall, s: ScreenState, desc: String): Pair<String, Boolean> {
@@ -684,6 +687,7 @@ class Agent(
             "open_settings" -> openSettings(a.optString("page").trim(), a.optString("package").trim())
             "list_apps" -> listApps(a.optString("query").trim()) to false
             "use_skill" -> useSkill(a.optString("name"))
+            "run_steps" -> runSteps(a, s)
             "hide_chat" -> if (!MainActivity.inFront()) "The chat is not in front; the screen already shows the phone." to false
             else {
                 svc.onMain { MainActivity.stepAside() }
@@ -927,10 +931,12 @@ class Agent(
         svc.reader.read(svc.modelScale, svc.screenWidth, svc.screenHeight, if (svc.background) svc.bgDisplay else -1)
 
     /** Lines of the element list that mention [q] (case-insensitive). */
-    private fun hits(st: ScreenState, q: String): List<String> =
-        st.description.lineSequence()
-            .filter { line -> !line.startsWith("==") && QUOTED.findAll(line).any { it.groupValues[1].contains(q, ignoreCase = true) } }
+    private fun hits(st: ScreenState, q: String): List<String> {
+        val nq = norm(q).ifEmpty { return emptyList() }
+        return st.description.lineSequence()
+            .filter { line -> !line.startsWith("==") && QUOTED.findAll(line).any { norm(it.groupValues[1]).contains(nq) } }
             .map { it.trim() }.take(6).toList()
+    }
 
     private suspend fun scrollTo(text: String, direction: String, area: Element?, max: Int): Pair<String, Boolean> {
         if (text.isEmpty()) return "text is required" to true
@@ -972,6 +978,203 @@ class Agent(
             setOverlay(Res.str(if (gone) R.string.ag_status_wait_gone else R.string.ag_status_wait_appear, curStep, text.take(20)))
         }
         return (if (gone) "\"$text\" is still on screen after ${timeoutS.toInt()}s." else "\"$text\" did not appear within ${timeoutS.toInt()}s.") to true
+    }
+
+    // ---- run_steps: a known sequence in one turn, each step found by its text on a fresh read of the screen
+
+    private fun stepList(a: JSONObject): List<JSONObject> =
+        a.optJSONArray("steps")?.let { arr -> (0 until arr.length()).mapNotNull { arr.optJSONObject(it) } }.orEmpty()
+
+    /** The plain tool call a step amounts to, for steps that don't need a target found by text. */
+    private fun stepAsCall(st: JSONObject, timeout: Double = 5.0): ToolCall? {
+        val text = st.optString("text").trim()
+        val args = when (st.optString("action")) {
+            "wait_for" -> "wait_for" to JSONObject().put("text", text).put("timeout", timeout)
+            "wait_gone" -> "wait_for" to JSONObject().put("text", text).put("gone", true).put("timeout", timeout)
+            "scroll_to" -> "scroll_to" to JSONObject().put("text", text).put("direction", st.optString("direction", "down"))
+            "back", "home" -> "system_button" to JSONObject().put("button", st.optString("action"))
+            "open_app" -> "open_app" to JSONObject().put("app", st.optString("app").ifBlank { text })
+            "open_link" -> "open_link" to JSONObject().put("url", st.optString("url").ifBlank { text })
+            "open_settings" -> "open_settings" to JSONObject().put("page", st.optString("page").ifBlank { text }).put("package", st.optString("package"))
+            "wait" -> "wait" to JSONObject().put("seconds", st.optDouble("seconds", 1.0).coerceIn(0.5, 5.0))
+            else -> return null
+        }
+        return ToolCall("step", args.first, args.second)
+    }
+
+    private fun stepDesc(st: JSONObject, s: ScreenState): String {
+        val text = st.optString("text")
+        fun q(t: String) = Res.str(R.string.ag_quoted, t)
+        return when (val act = st.optString("action")) {
+            "tap", "long_press" -> if (st.has("index")) describe(ToolCall("step", act, JSONObject().put("index", st.optInt("index"))), s)
+                else Res.str(if (act == "tap") R.string.ag_desc_tap else R.string.ag_desc_long_press, q(text))
+            "input" -> Res.str(R.string.ag_desc_input, text) +
+                    st.optString("field").let { if (it.isNotBlank()) Res.str(R.string.ag_desc_input_into, q(it)) else "" } +
+                    (if (st.optBoolean("submit")) Res.str(R.string.ag_desc_input_submit) else "")
+            else -> stepAsCall(st)?.let { describe(it, s) } ?: act
+        }
+    }
+
+    private fun stepForModel(st: JSONObject, s: ScreenState): String {
+        val text = st.optString("text")
+        return when (val act = st.optString("action")) {
+            "tap", "long_press" -> if (st.has("index")) describeForModel(ToolCall("step", act, JSONObject().put("index", st.optInt("index"))), s)
+                else "$act \"$text\""
+            "input" -> "input \"$text\"" + st.optString("field").let { if (it.isNotBlank()) " into \"$it\"" else "" } +
+                    (if (st.optBoolean("submit")) " + enter" else "")
+            else -> stepAsCall(st)?.let { describeForModel(it, s) } ?: act
+        } + st.optString("expect").let { if (it.isNotBlank()) " (expect \"$it\")" else "" }
+    }
+
+    private suspend fun runSteps(a: JSONObject, s: ScreenState): Pair<String, Boolean> {
+        val arr = a.optJSONArray("steps") ?: return "steps is required" to true
+        val steps = stepList(a)
+        if (steps.isEmpty() || steps.size != arr.length()) return "steps must be a non-empty list of step objects" to true
+        if (steps.size > PhoneTools.MAX_STEPS) return "At most ${PhoneTools.MAX_STEPS} steps per run; split the rest into a later turn." to true
+        // Check every step before running any, so a typo doesn't leave the phone halfway through.
+        steps.forEachIndexed { i, st ->
+            val act = st.optString("action")
+            val n = i + 1
+            if (act !in PhoneTools.STEP_ACTIONS) return "Step $n: unknown action \"$act\". Actions: ${PhoneTools.STEP_ACTIONS.joinToString(", ")}." to true
+            if (i > 0 && st.has("index")) return "Step $n: index is only allowed in step 1 (indexes change with the screen); find the target by text." to true
+            val needsText = act in setOf("wait_for", "wait_gone", "scroll_to", "input") ||
+                    (act in setOf("tap", "long_press") && !st.has("index"))
+            if (needsText && st.optString("text").isBlank()) return "Step $n ($act) needs text." to true
+            if (act == "open_app" && st.optString("app").isBlank() && st.optString("text").isBlank()) return "Step $n: open_app needs app." to true
+            if (act == "open_link" && st.optString("url").isBlank() && st.optString("text").isBlank()) return "Step $n: open_link needs url." to true
+            if (act == "open_settings" && st.optString("page").isBlank() && st.optString("text").isBlank()) return "Step $n: open_settings needs page." to true
+        }
+        val done = mutableListOf<String>()
+        for ((i, st) in steps.withIndex()) {
+            val n = "${i + 1}/${steps.size}"
+            val label = stepForModel(st, s)
+            val timeout = st.optDouble("timeout", 5.0).coerceIn(0.5, 15.0)
+            setOverlay(Res.str(R.string.ag_status_run_step, curStep, i + 1, steps.size, stepDesc(st, s)))
+            var (out, err) = try {
+                runStep(i, st, s, timeout)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Error: ${e.message}" to true
+            }
+            if (!err && !isFinished) {
+                val act = st.optString("action")
+                if (act !in setOf("wait_for", "wait_gone", "wait")) svc.waitForIdle(300, 1500)
+                val expect = st.optString("expect").trim()
+                if (expect.isNotEmpty()) {
+                    val (eo, ee) = waitFor(expect, false, timeout)
+                    if (ee) { out = "$out, but $eo"; err = true }
+                }
+            }
+            log("#$curStep   $n $label ← ${out.lineSequence().first().take(200)}")
+            if (err || isFinished) {
+                val left = steps.size - i - 1
+                return buildString {
+                    if (done.isNotEmpty()) append(done.joinToString("\n")).append('\n')
+                    append("Stopped at step $n ($label): ").append(out)
+                    if (left == 1) append("\nStep ${steps.size} was not run.")
+                    else if (left > 1) append("\nSteps ${i + 2}–${steps.size} were not run.")
+                    append("\nLook at the new screen and continue from there.")
+                } to true
+            }
+            done += "Step $n $label → ${out.lineSequence().first().removeSuffix(" Matching lines:").take(160)}"
+        }
+        return "All ${steps.size} steps done:\n" + done.joinToString("\n") to false
+    }
+
+    /** One step of run_steps, through [execute] so approvals, the chat check and the background screen apply as usual. */
+    private suspend fun runStep(i: Int, st: JSONObject, s0: ScreenState, timeout: Double): Pair<String, Boolean> {
+        val act = st.optString("action")
+        val text = st.optString("text").trim()
+        val sensitive = st.optBoolean("sensitive", false)
+        suspend fun exec(name: String, args: JSONObject, state: ScreenState): Pair<String, Boolean> {
+            val c = ToolCall("step", name, args)
+            return execute(c, state, describe(c, state))
+        }
+        return when (act) {
+            "tap", "long_press" -> {
+                if (i == 0 && st.has("index")) return exec(act, JSONObject().put("index", st.optInt("index")).put("sensitive", sensitive), s0)
+                var scrolled = ""
+                val (state, e) = findTarget(text, timeout, editable = false) ?: run {
+                    // Not on screen: it may be further down a list, so look there once before giving up.
+                    if (readNow().elements.values.none { it.scrollable }) return "No element with \"$text\" appeared within ${fmtSecs(timeout)}." to true
+                    val (so, serr) = scrollTo(text, "down", null, 10)
+                    if (serr) return "No element with \"$text\" on screen, and scrolling down didn't find it either: $so" to true
+                    scrolled = " (after scrolling down to it)"
+                    findTarget(text, 2.0, editable = false) ?: return "Scrolled to \"$text\" but couldn't pick it out to tap." to true
+                }
+                exec(act, JSONObject().put("index", e.index).put("sensitive", sensitive), state).let { (o, err) ->
+                    "$o \"${e.label.take(60)}\"$scrolled" to err
+                }
+            }
+            "input" -> {
+                val args = JSONObject().put("text", st.optString("text")).put("submit", st.optBoolean("submit")).put("sensitive", sensitive)
+                val field = st.optString("field").trim()
+                when {
+                    i == 0 && st.has("index") -> exec("input", args.put("index", st.optInt("index")), s0)
+                    field.isNotEmpty() -> {
+                        val (state, e) = findTarget(field, timeout, editable = true)
+                            ?: return "No text field with \"$field\" appeared within ${fmtSecs(timeout)}." to true
+                        exec("input", args.put("index", e.index), state)
+                    }
+                    else -> exec("input", args, readNow())
+                }
+            }
+            else -> {
+                val c = stepAsCall(st, timeout) ?: return "Unknown action \"$act\"" to true
+                execute(c, readNow(), describe(c, s0))
+            }
+        }
+    }
+
+    private fun fmtSecs(s: Double) = if (s == s.toLong().toDouble()) "${s.toLong()}s" else "${s}s"
+
+    /**
+     * Waits up to [timeoutS] for an element matching [q]; returns it with the screen it was found on. Gives up
+     * early once the screen has stayed the same for 2 s (nothing is loading, so it won't show up).
+     */
+    private suspend fun findTarget(q: String, timeoutS: Double, editable: Boolean): Pair<ScreenState, Element>? {
+        val now = { android.os.SystemClock.elapsedRealtime() }
+        val deadline = now() + (timeoutS * 1000).toLong()
+        var last: String? = null
+        var since = now()
+        while (true) {
+            val st = readNow()
+            pickTarget(st, q, editable)?.let { return st to it }
+            if (st.description != last) { last = st.description; since = now() }
+            if (now() >= deadline || now() - since >= 2000) return null
+            delay(500)
+        }
+    }
+
+    /**
+     * The element [q] names: an exact label first (top windows first), then a label containing it, then the
+     * smallest element with that text somewhere inside it (text under a labelled row has no index of its own).
+     */
+    private fun pickTarget(st: ScreenState, q: String, editable: Boolean): Element? {
+        val els = st.elements.values.sortedBy { it.index }.filter { !editable || it.editable }
+        val nq = norm(q)
+        if (nq.isEmpty()) return null
+        fun parts(e: Element) = e.label.split(" | ").map { norm(it.removePrefix("hint: ")) }
+        els.firstOrNull { e -> parts(e).any { it == nq } }?.let { return it }
+        els.firstOrNull { norm(it.label).contains(nq) }?.let { return it }
+        if (editable) return null
+        return els.filter { !it.scrollable && subtreeHas(it.node, nq, 0) }.minByOrNull { it.bounds.width().toLong() * it.bounds.height() }
+    }
+
+    /** For matching labels loosely: case, "&" vs "and", punctuation and spacing don't matter. */
+    private fun norm(t: CharSequence): String =
+        t.toString().lowercase().replace("&", " and ").replace(Regex("[\\p{P}\\p{S}\\s]+"), " ").trim()
+
+    private fun subtreeHas(n: AccessibilityNodeInfo, q: String, depth: Int): Boolean {
+        if (depth > 5) return false
+        for (i in 0 until n.childCount) {
+            val c = n.getChild(i) ?: continue
+            if (!c.isVisibleToUser) continue
+            if (c.text?.let { norm(it).contains(q) } == true || c.contentDescription?.let { norm(it).contains(q) } == true) return true
+            if (subtreeHas(c, q, depth + 1)) return true
+        }
+        return false
     }
 
     private suspend fun openLink(url: String): Pair<String, Boolean> {
@@ -1292,11 +1495,12 @@ Element list format: `[index] WidgetType "text" (x,y) flags`. (x,y) is the eleme
 ## How to work
 - Before each tool call, say in one or two sentences what you see on the screen, whether the last step worked, and what this step does.
 - For a multi-step task, call update_plan first to list the subgoals, and update it when a subgoal is done or the plan changes. Put information you gather for the final answer into notes. update_plan does not change the screen: call it together with this turn's action (update_plan first, then the action), not in a turn of its own.
-- Take at most one screen-changing action per turn (tap, swipe, back, open an app, ...), then look at the result next turn. When filling several text fields on the same screen, you may call input several times in one turn.
+- Take at most one screen-changing action per turn (tap, swipe, back, open an app, ...), then look at the result next turn (run_steps is the exception, for a known sequence). When filling several text fields on the same screen, you may call input several times in one turn.
 - Each turn, first check on the new screen whether the last step worked. If it didn't, try another way (another element, tap_xy, scroll or wait first); never repeat the same failing action more than twice.
 - To open an app, prefer open_app (list_apps shows what is installed, including work-profile apps). To go straight to a web page or a settings page, use open_link or open_settings.
 - To find something in a long list, use scroll_to with its text instead of scrolling step by step; use scroll for just a look further down. While a page loads, use wait_for with text you expect to appear (or disappear) instead of a fixed wait.
 - To move something (home-screen icons, list items, sliders), use drag: it presses, holds and moves; swipe does not hold.
+- When you already know several steps in a row (a skill describes them, or a path you are sure of, like Settings → Display → Brightness), do them in one turn with run_steps: each step finds its target by on-screen text and waits for it, and the run stops at the first step that doesn't work, so you can look and continue. Put the text you expect at the end in the last step's expect. Don't use it on screens you haven't seen yet.
 - When ads, permission requests, update prompts or other pop-ups unrelated to the task appear, close or skip them (or pick "later"). Don't grant permissions the task doesn't need.
 - When required information is missing, or the user must act themselves (log in, verification code, face unlock, payment password), use ask_user. If the user can choose from a few candidates (which contact, which option, continue or not), give 2 to 4 short candidates in options so the user can reply with one tap.
 - This is a multi-turn conversation: the user may follow up on earlier results or ask for something new (see "Earlier conversation"). The user may attach images (screenshots, photos, ...); use their content to understand the task.

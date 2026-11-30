@@ -122,6 +122,7 @@
     <string name="m_loading">Loading…</string>
     <string name="m_choose">Choose</string>
     <string name="m_reasoning_effort">Reasoning effort</string>
+    <string name="m_grok_hint">Create an API key at console.x.ai, or enter the address of a Grok gateway that speaks the OpenAI chat/completions format. “Low” effort is much faster for phone tasks.</string>
     <string name="m_deepseek_effort_hint">DeepSeek has only three levels: Low, High and Max (default High). “No thinking” turns thinking off for faster, cheaper replies.</string>
     <string name="m_connected">Connected: %1$s</string>
     <string name="m_failed">Failed</string>
