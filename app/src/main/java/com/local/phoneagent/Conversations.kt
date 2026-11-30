@@ -144,6 +144,10 @@ object ChatStore {
         base.copy(model = modelFor(base.provider) ?: base.model, effort = overrideEffort ?: base.effort)
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "conversations").apply { mkdirs() }
+    /** Conversations of eval runs ([Eval]), kept out of the chat list. */
+    const val EVAL_PREFIX = "eval-"
+    fun evalDir(ctx: Context) = File(ctx.filesDir, "eval-conversations").apply { mkdirs() }
+    private fun fileFor(ctx: Context, id: String) = File(if (id.startsWith(EVAL_PREFIX)) evalDir(ctx) else dir(ctx), "$id.json")
     private fun imageDir(ctx: Context) = File(ctx.filesDir, "attachments").apply { mkdirs() }
 
     fun list(ctx: Context): List<ConversationInfo> = dir(ctx).listFiles { f -> f.name.endsWith(".json") }
@@ -165,7 +169,7 @@ object ChatStore {
         if (current?.id == id) return current
         // The running agent mutates its own conversation object; show that one, not a stale copy.
         val live = AgentService.instance?.agent?.conversation?.takeIf { it.id == id }
-        val f = File(dir(ctx), "$id.json")
+        val f = fileFor(ctx, id)
         val c = live ?: runCatching { Conversation.from(JSONObject(f.readText())) }.getOrNull()
         current = c
         Prefs.setCurrentConversation(ctx, c?.id)
@@ -214,7 +218,7 @@ object ChatStore {
 
     fun save(ctx: Context, c: Conversation) {
         runCatching {
-            val f = File(dir(ctx), "${c.id}.json")
+            val f = fileFor(ctx, c.id)
             val tmp = File(f.path + ".tmp")
             tmp.writeText(c.toJson().toString())
             tmp.renameTo(f)
@@ -222,7 +226,7 @@ object ChatStore {
     }
 
     fun delete(ctx: Context, id: String) {
-        val f = File(dir(ctx), "$id.json")
+        val f = fileFor(ctx, id)
         runCatching {
             val c = Conversation.from(JSONObject(f.readText()))
             c.turns.forEach { t -> t.images.forEach { File(it).delete() } }

@@ -93,9 +93,9 @@ class AgentService : AccessibilityService() {
 
     val isRunning get() = job?.isActive == true
 
-    fun startTask(conversation: Conversation, turn: ChatTurn, config: AgentConfig) {
+    fun startTask(conversation: Conversation, turn: ChatTurn, config: AgentConfig, eval: Eval.Run? = null) {
         if (isRunning) return
-        val a = Agent(this, config, conversation, turn)
+        val a = Agent(this, config, conversation, turn, eval)
         agent = a
         bgDisplay = -1
         onMain {
@@ -113,7 +113,7 @@ class AgentService : AccessibilityService() {
                     overlay.hide()
                     // A user-pressed Stop needs no summary; everything else gets a result card.
                     // No card over our own chat: the result is right there.
-                    if (!a.stoppedByUser && !MainActivity.inFront()) {
+                    if (!a.stoppedByUser && a.eval == null && !MainActivity.inFront()) {
                         overlay.showResult(a.status, a.task, a.resultMessage ?: "") { openReplyScreen() }
                     }
                 }
@@ -189,6 +189,27 @@ class AgentService : AccessibilityService() {
 
     /** Back key on the background screen. */
     suspend fun backgroundBack() = VirtualScreen.back(this)
+
+    /** Whether a text editor has the keyboard (TapNeko's accessibility input method sees it; Android 13+). */
+    fun keyboardReady(): Boolean = android.os.Build.VERSION.SDK_INT >= 33 &&
+        runCatching { inputMethod?.let { it.currentInputStarted && it.currentInputConnection != null } }.getOrNull() == true
+
+    /**
+     * Types [text] (and Enter) into the editor that has the keyboard, through the accessibility input method:
+     * reaches custom editors that aren't text fields, like a terminal. False when no editor has the keyboard.
+     */
+    fun keyboardType(text: String, enter: Boolean): Boolean {
+        if (!keyboardReady()) return false
+        return runCatching {
+            val ic = inputMethod!!.currentInputConnection!!
+            if (text.isNotEmpty()) ic.commitText(text, 1, null)
+            if (enter) {
+                ic.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER))
+                ic.sendKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER))
+            }
+            true
+        }.getOrDefault(false)
+    }
 
     /** The focused input field on the screen the task drives. */
     fun findInputFocus(): android.view.accessibility.AccessibilityNodeInfo? {
@@ -516,7 +537,7 @@ class AgentService : AccessibilityService() {
         if (background) {
             fun q(v: String) = "'" + v.replace("'", "'\\''") + "'"
             val cmd = buildString {
-                append("am start --display ").append(bgDisplay).append(" -f 0x10000000")
+                append("am start --display ").append(bgDisplay).append(" -f 0x").append(Integer.toHexString(Intent.FLAG_ACTIVITY_NEW_TASK or intent.flags))
                 intent.action?.let { append(" -a ").append(q(it)) }
                 intent.dataString?.let { append(" -d ").append(q(it)) }
                 intent.extras?.keySet()?.forEach { k -> intent.getStringExtra(k)?.let { append(" --es ").append(q(k)).append(' ').append(q(it)) } }

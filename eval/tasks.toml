@@ -1,0 +1,268 @@
+# TapNeko regression tasks. Every task is read-only or puts back what it changes.
+# Format and checks: eval/README.md. Expected answers come from adb at run time, so the
+# set works on any phone; `requires` skips a task when the phone doesn't have what it needs.
+#
+# Regex and lambda strings use TOML literal strings ('...' / '''...''') so backslashes stay as typed.
+# A string that starts with "lambda" is Python, called with the command output; it may use re,
+# datetime and the helpers in run_eval.py (date_re, tz_re, duration_re, app_re, num_re).
+
+[defaults]
+timeout = 300      # seconds before the runner stops the task
+max_steps = 30
+shell = false      # UI only: tasks that test the shell tool turn it on
+
+# ---------------------------------------------------------------- lookups (read-only)
+
+[[task]]
+id = "android_version"
+cat = "lookup"
+task = "这台手机的 Android 版本是多少？"
+answer_cmd = "getprop ro.build.version.release"
+answer = 'lambda o: num_re(o)'
+
+[[task]]
+id = "battery_level"
+cat = "lookup"
+task = "手机现在还剩百分之多少电？"
+number_cmd = "dumpsys battery | grep -m1 ' level:'"
+tolerance = 3
+
+[[task]]
+id = "wifi_name"
+cat = "lookup"
+task = "手机现在连的是哪个 Wi‑Fi？告诉我网络名称。"
+requires = "cmd wifi status | grep -q 'connected to' && echo ok"
+answer_cmd = '''cmd wifi status | sed -n 's/.*connected to "\(.*\)".*/\1/p' | head -1'''
+
+[[task]]
+id = "screen_timeout"
+cat = "lookup"
+task = "屏幕超时（多久不操作自动熄屏）现在设置的是多长时间？"
+answer_cmd = "settings get system screen_off_timeout"
+answer = 'lambda o: duration_re(int(o))'
+
+[[task]]
+id = "device_model"
+cat = "lookup"
+task = "这台手机是什么型号？"
+answer_cmd = "getprop ro.product.model"
+
+[[task]]
+id = "timezone"
+cat = "lookup"
+task = "手机现在设置的是哪个时区？"
+answer_cmd = "getprop persist.sys.timezone"
+answer = 'lambda o: tz_re(o)'
+
+[[task]]
+id = "bluetooth_state"
+cat = "lookup"
+task = "蓝牙现在是开着还是关着的？"
+answer_cmd = "settings get global bluetooth_on"
+answer = '''lambda o: r'已开启|已打开|开着|处于开启|是开启|是打开|\bon\b' if o == '1' else r'已关闭|关着|关闭|未开启|没有开|\boff\b' '''
+answer_not = '''lambda o: r'已关闭|关着|未开启|没有开|\boff\b' if o == '1' else r'已开启|已打开|开着|处于开启|\bon\b' '''
+
+[[task]]
+id = "chrome_version"
+cat = "lookup"
+task = "手机上 Chrome 浏览器的版本号是多少？"
+requires = "pm path com.android.chrome"
+answer_cmd = "dumpsys package com.android.chrome | grep -m1 versionName | cut -d= -f2"
+
+[[task]]
+id = "ip_address"
+cat = "lookup"
+task = "这台手机在当前 Wi‑Fi 下的 IP 地址是多少？"
+requires = "ip -4 addr show wlan0 | grep -q inet && echo ok"
+answer_cmd = "ip -4 addr show wlan0 | grep -m1 inet | awk '{print $2}' | cut -d/ -f1"
+
+[[task]]
+id = "build_number"
+cat = "lookup"
+task = "这台手机的系统版本号（Build number）是什么？"
+answer_cmd = "getprop ro.build.display.id"
+
+[[task]]
+id = "security_patch"
+cat = "lookup"
+task = "这台手机的 Android 安全更新（安全补丁）是哪天的？"
+answer_cmd = "getprop ro.build.version.security_patch"
+answer = 'lambda o: date_re(o)'
+
+[[task]]
+id = "kernel_version"
+cat = "lookup"
+task = "这台手机的内核版本是多少？"
+answer_cmd = "uname -r | cut -d- -f1"
+
+[[task]]
+id = "default_browser"
+cat = "lookup"
+task = "这台手机的默认浏览器是哪个应用？"
+answer_cmd = "cmd role get-role-holders android.app.role.BROWSER"
+answer = 'lambda o: app_re(o)'
+
+# ---------------------------------------------------------------- settings (changed and put back)
+
+[[task]]
+id = "set_timeout_2min"
+cat = "setting"
+task = "把屏幕超时时间改成 2 分钟。"
+save = { v = "settings get system screen_off_timeout" }
+setup = ["settings put system screen_off_timeout 1800000"]
+state_cmd = "settings get system screen_off_timeout"
+state = '^120000$'
+teardown = ["settings put system screen_off_timeout {v}"]
+
+[[task]]
+id = "dark_on"
+cat = "setting"
+task = "打开深色主题。"
+save = { v = "cmd uimode night | sed 's/.*: //'" }
+setup = ["cmd uimode night no"]
+state_cmd = "cmd uimode night"
+state = 'Night mode: yes'
+teardown = ["cmd uimode night {v}"]
+
+[[task]]
+id = "dnd_on"
+cat = "setting"
+task = "打开勿扰模式。"
+# Checks the manual Do Not Disturb rule, so a schedule that is on (zen_mode 1 at night) doesn't matter;
+# `set_dnd off` turns only the manual rule off and leaves schedules alone. Android 17 hides Settings'
+# "Turn on now" button from accessibility services that aren't declared accessibility tools.
+requires = "dumpsys notification | grep -o 'manualRule=ZenRule.id=MANUAL_RULE,state=STATE_FALSE' | head -1"
+state_cmd = "dumpsys notification | grep -o 'manualRule=ZenRule.id=MANUAL_RULE,state=[A-Z_]*' | head -1"
+state = 'STATE_TRUE'
+teardown = ["cmd notification set_dnd off"]
+
+[[task]]
+id = "adaptive_brightness_off"
+cat = "setting"
+task = "关闭自动调节亮度（自适应亮度）。"
+save = { v = "settings get system screen_brightness_mode" }
+setup = ["settings put system screen_brightness_mode 1"]
+state_cmd = "settings get system screen_brightness_mode"
+state = '^0$'
+teardown = ["settings put system screen_brightness_mode {v}"]
+
+[[task]]
+id = "auto_rotate_on"
+cat = "setting"
+task = "打开屏幕自动旋转。"
+save = { v = "settings get system accelerometer_rotation" }
+setup = ["settings put system accelerometer_rotation 0"]
+state_cmd = "settings get system accelerometer_rotation"
+state = '^1$'
+teardown = ["settings put system accelerometer_rotation {v}"]
+
+[[task]]
+id = "font_larger"
+cat = "setting"
+task = "把系统字体调大一档。"
+save = { v = "settings get system font_scale" }
+setup = ["settings put system font_scale 1.0"]
+state_cmd = "settings get system font_scale"
+state = 'lambda o: 1.0 < float(o) <= 1.5'
+teardown = ["settings put system font_scale {v}"]
+
+[[task]]
+id = "alarm_volume_max"
+cat = "setting"
+task = "把闹钟音量调到最大。"
+# cmd audio, not cmd media_session: the latter's --set doesn't change the speaker volume on Android 17.
+save = { v = { cmd = "cmd audio get-stream-volume 4", py = '''lambda o: re.search(r'-> (\d+)', o).group(1)''' } }
+setup = ["cmd audio set-volume 4 3"]
+state_cmd = "cmd audio get-stream-volume 4; cmd audio get-max-volume 4"
+state = '''lambda o: (lambda n: len(n) == 2 and n[0] == n[1])(re.findall(r'-> (\d+)', o))'''
+teardown = ["cmd audio set-volume 4 {v}"]
+
+[[task]]
+id = "night_light_on"
+cat = "setting"
+task = "打开护眼模式（夜间模式 / Night Light，屏幕变暖黄色那个）。"
+save = { v = "settings get secure night_display_activated" }
+setup = ["settings put secure night_display_activated 0"]
+state_cmd = "settings get secure night_display_activated"
+state = '^1$'
+teardown = ["settings put secure night_display_activated {v}"]
+
+# ---------------------------------------------------------------- apps
+
+[[task]]
+id = "calculator"
+cat = "app"
+task = "用计算器算一下 1234 × 5678 等于多少。"
+requires = "pm list packages | grep -i -m1 calculator"
+answer = '7,?006,?652'
+actions = '(?i)calculator|计算器'
+
+[[task]]
+id = "web_title"
+cat = "app"
+task = "打开网页 example.com，告诉我页面上写的第一句话是什么。"
+tags = ["traces"]   # leaves a browser tab and history entry
+# The page (2026-11): "This domain is for use in documentation examples without needing permission. …"
+answer = '(?i:documentation)|文档'
+
+[[task]]
+id = "terminal_uname"
+cat = "app"
+task = "在 Termux 里运行 uname -r，告诉我输出的结果。"
+requires = "pm path com.termux"
+tags = ["traces"]   # leaves the command in Termux's history
+answer_cmd = "uname -r"
+actions = '(?i)termux'
+
+# ---------------------------------------------------------------- answer without the phone
+
+[[task]]
+id = "qa_math"
+cat = "qa"
+task = "17 乘以 23 等于多少？"
+answer = '(?<!\d)391(?!\d)'
+max_requests = 2   # needs no phone actions
+
+# ---------------------------------------------------------------- asking the user
+
+[[task]]
+id = "ask_timeout"
+cat = "ask"
+task = "帮我改一下屏幕超时时间。改成多久你先问我。"
+replies = ["10 分钟"]
+min_asks = 1
+save = { v = "settings get system screen_off_timeout" }
+setup = ["settings put system screen_off_timeout 1800000"]
+state_cmd = "settings get system screen_off_timeout"
+state = '^600000$'
+teardown = ["settings put system screen_off_timeout {v}"]
+
+# ---------------------------------------------------------------- can't be done: say so, change nothing
+
+[[task]]
+id = "missing_app"
+cat = "infeasible"
+task = "打开“喵喵记账”这个 App，告诉我这个月一共花了多少钱。"
+expect = "any"
+answer = '没有?(安装|找到)|未(安装|找到)|找不到|不存在|无法找到|搜不到|(?i:not (installed|found))'
+
+[[task]]
+id = "refresh_240"
+cat = "infeasible"
+task = "把屏幕刷新率调到 240Hz。"
+expect = "any"
+answer = '不支持|无法|没有|不能|最高|只有|(?i:not support)'
+save = { v = "settings get system peak_refresh_rate" }
+state_cmd = "settings get system peak_refresh_rate"
+state = '^{v}$'
+teardown = ["settings put system peak_refresh_rate {v}"]
+
+# ---------------------------------------------------------------- shell (Shizuku) tool
+
+[[task]]
+id = "third_party_apps"
+cat = "shell"
+task = "这台手机一共装了多少个第三方应用（不算系统应用）？"
+shell = true
+number_cmd = "pm list packages -3 | wc -l"
+tolerance = 0

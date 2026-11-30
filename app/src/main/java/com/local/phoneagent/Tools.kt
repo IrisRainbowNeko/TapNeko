@@ -14,7 +14,7 @@ object PhoneTools {
     val NO_SCREEN = setOf("update_plan", "use_skill", "list_apps")
 
     /** Actions that act on the UI (skipped once the screen may have changed this turn). */
-    val UI_ACTIONS = SCREEN_CHANGING + setOf("input", "done")
+    val UI_ACTIONS = SCREEN_CHANGING + setOf("input", "set_value", "done")
 
     const val MAX_STEPS = 12
     val STEP_ACTIONS = listOf("tap", "long_press", "input", "wait_for", "wait_gone", "scroll_to", "back", "home",
@@ -61,7 +61,7 @@ object PhoneTools {
                 "index" to int("Scrollable area index (optional; default: the largest scrollable area)"),
                 "max_scrolls" to int("Maximum scrolls, default 15"), required = listOf("text"))))
         add(ToolDef("drag", "Press and hold, then move to another place and release: for moving home-screen icons or widgets, " +
-                "reordering list items, dragging sliders or files. Give each end as an element index or as x/y coordinates. " +
+                "reordering list items, dragging files. For a slider, set_value is more reliable. Give each end as an element index or as x/y coordinates. " +
                 "It holds before moving (hold_ms) so the item gets picked up, and holds again at the end (end_hold_ms), e.g. so a " +
                 "folder opens or the page turns when an icon is held at the screen edge.",
             obj("from_index" to int("Element to pick up"), "from_x" to int("Start X"), "from_y" to int("Start Y"),
@@ -69,9 +69,14 @@ object PhoneTools {
                 "hold_ms" to int("Hold before moving, default 700 (0 for a plain slider drag)"),
                 "duration_ms" to int("Movement time, default 700"),
                 "end_hold_ms" to int("Hold at the end before releasing, default 400"), sensitive)))
+        add(ToolDef("set_value", "Set a slider (volume, brightness, a seek bar; listed with \"slider value=… range=…\" in the element " +
+                "list) to a value in its range, e.g. the range's maximum for \"as loud as possible\". More reliable than drag or tap_xy " +
+                "for sliders. The result says the value it ended up at.",
+            obj("index" to int("Slider element index"), "value" to num("The value to set, within the slider's range"),
+                required = listOf("index", "value"))))
         add(ToolDef("run_steps", "Do several steps in a row in one turn, when you already know the way (from a skill, or a path you " +
                 "are sure of, like Settings → Display → Brightness). Each step finds its target by its on-screen text and waits for it " +
-                "to appear (up to timeout), so steps work across screen changes; element indexes are not used, except in step 1. The run " +
+                "to appear (up to timeout), so steps work across screen changes (an index from the current list works too). The run " +
                 "stops at the first step that fails or whose target or expected text doesn't show up, and reports which steps ran, so " +
                 "you can look at the new screen and continue. Don't use it to explore screens you haven't seen.",
             obj("steps" to JSONObject().put("type", "array").put("description", "The steps in order, at most $MAX_STEPS")
@@ -79,7 +84,8 @@ object PhoneTools {
                         "action" to enum("What to do", *STEP_ACTIONS.toTypedArray()),
                         "text" to str("tap/long_press: text or description of the element; wait_for/wait_gone/scroll_to: text to look " +
                                 "for; input: the text to type (case-insensitive, part of the label is enough)"),
-                        "index" to int("Step 1 only: element index from the current list, instead of text (for icons without text)"),
+                        "index" to int("Element index from the current list, instead of text (for icons without text). Indexes " +
+                                "change with the screen, so after step 1 the element is found by its text instead"),
                         "field" to str("input: label or hint of the text field to type into (default: the focused field)"),
                         "submit" to bool("input: press Enter/Search after typing"),
                         "app" to str("open_app: app name"), "url" to str("open_link: the link"),

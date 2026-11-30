@@ -58,6 +58,7 @@
     <string name="ag_desc_open_app">Open app “%1$s”</string>
     <string name="ag_desc_drag">Drag %1$s → %2$s</string>
     <string name="ag_desc_scroll_to">Scroll to find “%1$s”</string>
+    <string name="ag_desc_set_value">Set %1$s to %2$s</string>
     <string name="ag_desc_wait_gone">Wait for “%1$s” to disappear</string>
     <string name="ag_desc_wait_appear">Wait for “%1$s” to appear</string>
     <string name="ag_desc_open_link">Open link %1$s</string>

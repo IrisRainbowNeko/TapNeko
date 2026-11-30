@@ -41,7 +41,9 @@ TapNeko reads the screen through an accessibility service, hands the UI elements
 - **English and Chinese**: the app UI follows the phone's language; on Android 13 and later you can also pick it for TapNeko alone under system Settings → Apps → TapNeko → Language. Prompts, tool descriptions and screen annotations sent to the model are always in English (models follow English instructions more reliably), while result cards, questions and suggested replies use the language of your message.
 - **Skills**: a skill is a Markdown note that teaches the agent how to do one kind of thing (e.g. "send a WeChat message", "arrange home-screen icons", "set up Shizuku"). The agent sees the name and description of each enabled skill and reads the full text only when it needs it, so many skills cost little context. Under Settings → Skills you can turn skills on and off, edit them, create new ones, or import `.md` files (an optional front matter with `name` / `description` / `app`; without it the file name becomes the name). A few built-in skills ship with the app, and an edited built-in skill can be reset. After a task finishes, tap Save as skill in the chat and the model writes up what worked (and what didn't) as a skill for you to review and save.
 - **More action tools**: besides tap, type and swipe, the agent can:
-  - drag (press, hold, move, release) to move home-screen icons, reorder lists or move sliders;
+  - drag (press, hold, move, release) to move home-screen icons or reorder lists;
+  - set a slider (volume, brightness, …) straight to a value; sliders show up in the element list with their value and range;
+  - type into editors that aren't ordinary text fields, like the Termux terminal (Android 13 and later, through the keyboard connection of the accessibility service);
   - scroll a list until a given text appears;
   - wait for a text to appear or disappear instead of waiting a fixed time;
   - open a web link, an app link (like `weixin://`) or a system settings page (Wi-Fi, battery, an app's details, …) directly;
@@ -59,7 +61,7 @@ TapNeko reads the screen through an accessibility service, hands the UI elements
 
 ## Privacy
 
-With the accessibility service on, what is on the screen (including chats and personal information) and screenshots are sent to the model service you configure. Only use services you trust, and be careful on sensitive pages. API keys stay in the app's data on the phone; SSH hosts (including passwords and private keys) are stored on the phone encrypted with a key in the Android Keystore. Commands run over SSH and their output are also sent to the model service.
+With the accessibility service on, what is on the screen (including chats and personal information) and screenshots are sent to the model service you configure. TapNeko declares itself an accessibility tool, so Android also lets it read and operate screens it hides from other accessibility apps (such as Wi-Fi settings and Do Not Disturb on Android 17); risky actions still go through the approval mode you choose. Only use services you trust, and be careful on sensitive pages. API keys stay in the app's data on the phone; SSH hosts (including passwords and private keys) are stored on the phone encrypted with a key in the Android Keystore. Commands run over SSH and their output are also sent to the model service.
 
 ## Usage
 
@@ -118,6 +120,17 @@ Then:
 ./build.sh :app:assembleRelease && ./sign.sh   # produces TapNeko.apk
 ```
 
+## Evaluation
+
+`eval/` has a regression suite of 29 tasks that runs on a phone over adb and checks the results
+automatically (pass rate, steps, requests, tokens, time), to compare versions and models:
+
+```bash
+python3 eval/run_eval.py run --serial <adb serial>
+```
+
+See [eval/README.md](eval/README.md).
+
 ## Project layout
 
 | File | Purpose |
@@ -133,6 +146,7 @@ Then:
 | `VirtualScreen.kt` | Background virtual screen (creation, frames, launching apps, moving to the main screen) |
 | `Ssh.kt` / `SshSettings.kt` | SSH host storage, connection and execution (JSch), and the settings screen |
 | `Updater.kt` | Checks, downloads, verifies and installs new versions from GitHub Releases |
+| `Eval.kt` / `eval/` | adb-only entry point for evaluation runs, and the task set and runner |
 | `Skills.kt` / `SkillsUi.kt` / `assets/skills/` (English), `assets/skills-zh/` (Chinese) | Skill storage, import, prompt section and "save as skill", the settings screen, and the built-in skills |
 | `App.kt` / `res/values/strings*.xml` (English), `res/values-zh/` (Chinese) | UI text in both languages |
 

@@ -26,3 +26,7 @@ local.build.env
 # Icon drafts (the shipped icon is in app/src/main/res/mipmap-*)
 icon/*
 !icon/final.png
+
+# Eval results (eval/run_eval.py)
+eval/results/
+__pycache__/

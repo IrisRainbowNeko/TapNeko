@@ -49,6 +49,8 @@ class Agent(
     private val config: AgentConfig,
     val conversation: Conversation,
     val turn: ChatTurn,
+    /** Set for runs started by the adb evaluation harness: nobody is watching the phone then. */
+    val eval: Eval.Run? = null,
 ) {
     val task: String = turn.text.ifBlank { "(The user sent only images, no text.)" }
     /** Earlier turns of the same conversation, replayed into the context. */
@@ -63,6 +65,8 @@ class Agent(
     @Volatile var resultMessage: String? = null; private set
     /** Set when the task ended because the user pressed Stop (no result card then). */
     @Volatile var stoppedByUser = false
+    /** How the run ended: done, text_only, max_steps, model_error, no_tool, config (empty: stopped or crashed). */
+    @Volatile var endReason = ""; private set
 
     private val logLines = CopyOnWriteArrayList<String>()
     private var reply: CompletableDeferred<String>? = null
@@ -111,6 +115,11 @@ class Agent(
     private var usageTotal = Usage.ZERO
     private var requests = 0
     private val startedAt = android.os.SystemClock.elapsedRealtime()
+    val usage get() = usageTotal
+    val requestCount get() = requests
+    val stepCount get() = curStep
+    val elapsedMs get() = android.os.SystemClock.elapsedRealtime() - startedAt
+    fun actions(): List<String> = runCatching { actionLog.toList() }.getOrDefault(emptyList())
 
     private fun secs(ms: Long) = String.format(Locale.ROOT, "%.1f", ms / 1000.0)
 
@@ -133,7 +142,8 @@ class Agent(
         ChatStore.save(svc, conversation)
         reply?.cancel()
         closeSsh()
-        runCatching { File(svc.filesDir, "last_run.log").writeText("任务：$task\n结果：$message\n\n$LOG_MARK\n${logText()}") }
+        if (eval == null) runCatching { File(svc.filesDir, "last_run.log").writeText("任务：$task\n结果：$message\n\n$LOG_MARK\n${logText()}") }
+        else Eval.finished(svc, this, eval, config)
         AgentBus.notifyChanged()
     }
 
@@ -149,14 +159,14 @@ class Agent(
         val client = try {
             Llm.create(config)
         } catch (e: LlmException) {
-            log("✗ ${e.message}"); finish(false, e.message ?: Res.str(R.string.ag_err_config)); return
+            log("✗ ${e.message}"); endReason = "config"; finish(false, e.message ?: Res.str(R.string.ag_err_config)); return
         }
         log(Res.str(R.string.ag_log_task, task))
         log(if (config.effort.isNotBlank()) Res.str(R.string.ag_log_model_effort, config.model, config.provider, config.effort)
             else Res.str(R.string.ag_log_model, config.model, config.provider))
         shellEnabled = config.allowShell && ShizukuShell.state() == ShizukuShell.State.READY
         log(Res.str(if (shellEnabled) R.string.ag_log_shizuku_on else R.string.ag_log_shizuku_off))
-        sshHosts = Ssh.hosts(svc).filter { it.name.isNotBlank() && it.host.isNotBlank() && it.user.isNotBlank() }
+        sshHosts = if (eval?.bare == true) emptyList() else Ssh.hosts(svc).filter { it.name.isNotBlank() && it.host.isNotBlank() && it.user.isNotBlank() }
             .let { l -> val order = Ssh.groups(svc, l).map { it.name }; l.sortedBy { if (it.group.isBlank()) -1 else order.indexOf(it.group) } }
         if (sshHosts.isNotEmpty()) log(Res.str(R.string.ag_log_ssh_hosts, sshHosts.joinToString(Res.str(R.string.ag_list_sep)) { Res.str(R.string.ag_name_with_label, it.name, it.label) }))
         if (config.background) {
@@ -180,7 +190,7 @@ class Agent(
         }
         if (history.isNotEmpty()) log(Res.str(R.string.ag_log_chat_round, history.size + 1))
 
-        val skills = Skills.enabled(svc)
+        val skills = if (eval?.bare == true) emptyList() else Skills.enabled(svc)
         if (skills.isNotEmpty()) log(Res.str(R.string.ag_log_skills, skills.joinToString(Res.str(R.string.ag_list_sep)) { it.name }))
         // show_chat/hide_chat only make sense on the user's screen; the background screen never covers the chat.
         val tools = PhoneTools.defs(shellEnabled, sshHosts.map { it.name }, chat = !background, skills = skills.isNotEmpty())
@@ -280,7 +290,7 @@ class Agent(
                 errors++
                 log(Res.str(R.string.ag_log_model_failed, e.message ?: ""))
                 event("error", step, Res.str(R.string.ag_event_model_failed), e.message, ok = false)
-                if (errors >= 3) { finish(false, Res.str(R.string.ag_finish_model_failed, e.message ?: "")); return }
+                if (errors >= 3) { endReason = "model_error"; finish(false, Res.str(R.string.ag_finish_model_failed, e.message ?: "")); return }
                 if (!reuseScreen) step-- // nothing was sent into the history; retry this step
                 delay(2000); continue
             }
@@ -303,9 +313,9 @@ class Agent(
                 lastTurnChangedUi = false
                 if (silentTurns >= 2 && thought.isNotEmpty()) {
                     log(Res.str(R.string.ag_log_done, thought.take(200)))
-                    finish(true, thought); return
+                    endReason = "text_only"; finish(true, thought); return
                 }
-                if (silentTurns >= 3) { finish(false, Res.str(R.string.ag_finish_no_tool)); return }
+                if (silentTurns >= 3) { endReason = "no_tool"; finish(false, Res.str(R.string.ag_finish_no_tool), stopped = false); return }
                 nudge = "You did not call any tool last turn. If the task is complete, call done with the full result in message; " +
                         "otherwise call an action tool to continue."
                 continue
@@ -362,7 +372,8 @@ class Agent(
             planOnlyTurns = if (turn.calls.all { it.name in PhoneTools.NO_SCREEN }) planOnlyTurns + 1 else 0
             sshOnlyTurn = turn.calls.any { it.name == "ssh" } && turn.calls.all { it.name in setOf("ssh", "update_plan") }
         }
-        finish(false, Res.str(R.string.ag_finish_max_steps, config.maxSteps))
+        endReason = "max_steps"
+        finish(false, Res.str(R.string.ag_finish_max_steps, config.maxSteps), stopped = false)
         log(Res.str(R.string.ag_log_max_steps))
     }
 
@@ -385,6 +396,7 @@ class Agent(
         "open_app" -> c.args.optString("app")
         "drag" -> listOf("from_index", "from_x", "from_y", "to_index", "to_x", "to_y").joinToString(",") { c.args.optInt(it, -1).toString() }
         "scroll_to", "wait_for" -> c.args.optString("text") + c.args.optString("direction")
+        "set_value" -> c.args.optInt("index", -1).toString() + "=" + c.args.optDouble("value")
         "open_link" -> c.args.optString("url")
         "run_steps" -> c.args.optJSONArray("steps")?.toString()?.hashCode()?.toString() ?: ""
         "open_settings" -> c.args.optString("page") + c.args.optString("package")
@@ -524,6 +536,7 @@ class Agent(
             "open_app" -> Res.str(R.string.ag_desc_open_app, a.optString("app"))
             "drag" -> Res.str(R.string.ag_desc_drag, point(a, "from", s), point(a, "to", s))
             "scroll_to" -> Res.str(R.string.ag_desc_scroll_to, a.optString("text"))
+            "set_value" -> Res.str(R.string.ag_desc_set_value, el(), ScreenReader.fmt(a.optDouble("value").toFloat()))
             "wait_for" -> Res.str(if (a.optBoolean("gone")) R.string.ag_desc_wait_gone else R.string.ag_desc_wait_appear, a.optString("text"))
             "open_link" -> Res.str(R.string.ag_desc_open_link, a.optString("url"))
             "open_settings" -> Res.str(R.string.ag_desc_open_settings, a.optString("page")) +
@@ -564,6 +577,7 @@ class Agent(
             "open_app" -> "open_app \"${a.optString("app")}\""
             "drag" -> "drag ${point(a, "from", s)}→${point(a, "to", s)}"
             "scroll_to" -> "scroll_to \"${a.optString("text")}\""
+            "set_value" -> "set_value ${el()} = ${ScreenReader.fmt(a.optDouble("value").toFloat())}"
             "wait_for" -> "wait_for \"${a.optString("text")}\"" + if (a.optBoolean("gone")) " gone" else ""
             "open_link" -> "open_link ${a.optString("url")}"
             "open_settings" -> "open_settings ${a.optString("page")} ${a.optString("package")}".trim()
@@ -601,7 +615,7 @@ class Agent(
         val a = c.args
         val inv = 1f / s.scale
         val elementOrNull: Element? = if (a.has("index")) s.elements[a.optInt("index", -1)] else null
-        if (a.has("index") && elementOrNull == null && c.name in setOf("tap", "long_press", "input", "scroll")) {
+        if (a.has("index") && elementOrNull == null && c.name in setOf("tap", "long_press", "input", "scroll", "set_value")) {
             return "Index ${a.optInt("index")} does not exist; use an index from the current screen element list." to true
         }
         fun center(e: Element): Pair<Int, Int> = e.bounds.centerX() to e.bounds.centerY()
@@ -642,7 +656,15 @@ class Agent(
             "tap_xy" -> {
                 if (!a.has("x") || !a.has("y")) return "x and y are required" to true
                 val (x, y) = xy("x", "y")
-                if (svc.tap(x, y)) "Tapped" to false else "Tap failed" to true
+                if (!svc.tap(x, y)) return "Tap failed" to true
+                val covered = s.elements.values.any { !it.scrollable && it.bounds.contains(x, y) }
+                if (covered) return "Tapped" to false
+                svc.waitForIdle(300, 1200)
+                if (readNow().description != s.description) "Tapped" to false
+                else ("Tapped, but nothing on screen changed. If this is a button that is missing from the element list, Android " +
+                        "may be protecting it: it ignores TapNeko's taps on some protected controls. " +
+                        "Don't keep tapping it: get there another way (another settings page that shows the same thing, a Quick Settings tile, " +
+                        "shell if you have it), or ask the user to tap it.") to false
             }
             "long_press" -> {
                 val (x, y) = elementOrNull?.let { center(it) }
@@ -650,6 +672,7 @@ class Agent(
                 if (svc.longPress(x, y)) "Long-pressed" to false else "Long press failed" to true
             }
             "input" -> doInput(a.optString("text"), elementOrNull, a.optBoolean("submit", false))
+            "set_value" -> setValue(elementOrNull ?: return "index is required: the slider's element index" to true, a)
             "scroll" -> doScroll(a.optString("direction", "down"), elementOrNull)
             "swipe" -> {
                 val (x1, y1) = xy("x1", "y1"); val (x2, y2) = xy("x2", "y2")
@@ -716,7 +739,8 @@ class Agent(
                 val ok = a.optBoolean("success", true)
                 val msg = a.optString("message").ifBlank { Res.str(if (ok) R.string.ag_task_done else R.string.ag_task_not_done) }
                 log(Res.str(if (ok) R.string.ag_log_done else R.string.ag_log_ended, msg))
-                finish(ok, msg)
+                endReason = "done"
+                finish(ok, msg, stopped = false)
                 "Finished" to false
             }
             else -> "Unknown tool \"${c.name}\"" to true
@@ -780,6 +804,11 @@ class Agent(
 
     private suspend fun confirm(desc: String): Boolean {
         log(Res.str(R.string.ag_log_waiting_confirm, desc))
+        eval?.let { e ->
+            e.confirms += desc
+            log("eval: ${if (e.approve) "approved" else "denied"} without asking")
+            return e.approve
+        }
         val ok = withTimeoutOrNull(180_000) {
             svc.onMainSuspend { svc.overlay.askConfirm(desc) }.await()
         } ?: false
@@ -1036,7 +1065,20 @@ class Agent(
             val act = st.optString("action")
             val n = i + 1
             if (act !in PhoneTools.STEP_ACTIONS) return "Step $n: unknown action \"$act\". Actions: ${PhoneTools.STEP_ACTIONS.joinToString(", ")}." to true
-            if (i > 0 && st.has("index")) return "Step $n: index is only allowed in step 1 (indexes change with the screen); find the target by text." to true
+            if (i > 0 && st.has("index")) {
+                // Indexes belong to the screen the run starts on; later steps find their target by text, so use the
+                // label of the element the index names there (e.g. calculator keys tapped in a row).
+                if (st.optString("text").isBlank()) {
+                    val idx = st.optInt("index", -1)
+                    val lbl = s.elements[idx]?.label?.split(" | ")?.firstOrNull()?.trim()
+                        ?.takeIf { it.isNotEmpty() && !it.startsWith("id:") && !it.startsWith("hint: ") }
+                        ?: return ("Step $n: index only works in step 1 (indexes change once the screen does), and element [$idx] has no " +
+                                "text to find it by in later steps. Give this step \"text\" with the label of what to tap, e.g. " +
+                                "{\"action\":\"tap\",\"text\":\"OK\"}, or end run_steps before it and tap it by index next turn.") to true
+                    st.put("text", lbl)
+                }
+                st.remove("index")
+            }
             val needsText = act in setOf("wait_for", "wait_gone", "scroll_to", "input") ||
                     (act in setOf("tap", "long_press") && !st.has("index"))
             if (needsText && st.optString("text").isBlank()) return "Step $n ($act) needs text." to true
@@ -1096,6 +1138,10 @@ class Agent(
                 if (i == 0 && st.has("index")) return exec(act, JSONObject().put("index", st.optInt("index")).put("sensitive", sensitive), s0)
                 var scrolled = ""
                 val (state, e) = findTarget(text, timeout, editable = false) ?: run {
+                    readNow().description.lineSequence().firstOrNull { it.trimStart().startsWith("·") && it.contains(text, true) }?.let {
+                        return "\"$text\" is on screen only as plain text (${it.trim().take(60)}), not as something to tap, e.g. a " +
+                                "section title. Tap the element it belongs to, or tap_xy it if it really is a button." to true
+                    }
                     // Not on screen: it may be further down a list, so look there once before giving up.
                     if (readNow().elements.values.none { it.scrollable }) return "No element with \"$text\" appeared within ${fmtSecs(timeout)}." to true
                     val (so, serr) = scrollTo(text, "down", null, 10)
@@ -1202,6 +1248,8 @@ class Agent(
                 i.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, pkg)
             }
         }
+        // A fresh task, so Settings starts at this page instead of resuming the sub-page it was left on.
+        i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
         svc.startIntent(i)?.let { return "Could not open the $page settings page: $it. Open Settings with open_app and search there instead." to true }
         delay(1200)
         return "Opened the $page settings page" to false
@@ -1233,9 +1281,21 @@ class Agent(
             svc.tap(x, y)
             delay(500)
         }
-        var target: AccessibilityNodeInfo? = svc.findInputFocus()
-        if (target == null || !target.isEditable) target = el?.node?.takeIf { it.isEditable }
-        if (target == null) return "No text field to type into. Tap a text field first (or give its index)." to true
+        // The tap may open another screen first (a search box that opens a search page): give its field a moment.
+        var target: AccessibilityNodeInfo? = null
+        for (i in 0 until 6) {
+            target = svc.findInputFocus()?.takeIf { it.isEditable } ?: el?.node?.takeIf { it.refresh() && it.isEditable }
+            if (target != null || svc.keyboardReady()) break
+            delay(250)
+        }
+        if (target == null) {
+            // Not a text field, but the keyboard is up for it (a terminal or other custom editor): type through
+            // the keyboard connection. It types at the cursor; it can't clear what is already there.
+            if (svc.keyboardType(text, submit)) return (if (submit) "Typed through the keyboard and pressed Enter" else "Typed through the keyboard") +
+                    " (this is not a regular text field, so existing text was not cleared)" to false
+            return "No text field to type into. Tap a text field first (or give its index). For a terminal or other custom " +
+                    "editor, tap it so the keyboard comes up, then call input again." to true
+        }
         target.refresh()
 
         val args = Bundle().apply {
@@ -1253,6 +1313,10 @@ class Agent(
             ok = target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
             how = " (by pasting)"
         }
+        if (!ok && svc.keyboardType(text, submit)) {
+            return (if (submit) "Typed through the keyboard and pressed Enter" else "Typed through the keyboard") +
+                    " (the field refused normal typing, so existing text was not cleared)" to false
+        }
         if (!ok) return "Typing failed" to true
         if (submit) {
             delay(300)
@@ -1262,6 +1326,70 @@ class Agent(
             else "Typed$how, but pressing Enter failed; tap the send/search button on screen" to true
         }
         return "Typed$how" to false
+    }
+
+    /**
+     * set_value: ACTION_SET_PROGRESS; else stepping with scroll forward/backward (what volume keys do to a
+     * focused slider); else a tap where the value sits on the track. Reports the value it ended up at.
+     */
+    private suspend fun setValue(e: Element, a: JSONObject): Pair<String, Boolean> {
+        val asked = a.optDouble("value", Double.NaN).toFloat()
+        if (asked.isNaN()) return "value is required (a number in the slider's range)" to true
+        val n = e.node
+        n.refresh()
+        val r = n.rangeInfo ?: return "Element [${e.index}] is not a slider (it has no value range); use tap or drag." to true
+        fun f(x: Float) = ScreenReader.fmt(x)
+        val v = asked.coerceIn(r.min, r.max)
+        val note = if (v != asked) " (${f(asked)} is outside the range ${f(r.min)}..${f(r.max)}, so ${f(v)} was used)" else ""
+        val span = (r.max - r.min).takeIf { it > 0f } ?: 1f
+        fun current(): Float? { n.refresh(); return n.rangeInfo?.current }
+        fun reached(x: Float?) = x != null && kotlin.math.abs(x - v) <= span / 200f
+        val start = r.current
+        if (reached(start)) return "The slider is already at ${f(start)}$note" to false
+        fun has(id: Int) = n.actionList.any { it.id == id }
+
+        val setProgress = AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id
+        if (has(setProgress) && n.performAction(setProgress,
+                Bundle().apply { putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, v) })) {
+            delay(300)
+            val now = current()
+            if (reached(now)) return "Set to ${f(now!!)}$note" to false
+            if (now != null && now != start) return "Set; the slider moves in steps and is now at ${f(now)}$note" to false
+        }
+        if (has(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) || has(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) {
+            var cur = current() ?: start
+            for (i in 0 until 200) {
+                if (reached(cur)) break
+                val up = cur < v
+                if (!n.performAction(if (up) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)) break
+                delay(40)
+                val now = current() ?: break
+                if (now == cur) break
+                cur = now
+                if (up && cur >= v || !up && cur <= v) break
+            }
+            if (cur != start) return (if (reached(cur)) "Set to ${f(cur)}" else "Set; the slider moves in steps and is now at ${f(cur)}") + note to false
+        }
+        // Tap where the value sits on the track (the ends are inset by about the thumb's radius). Some sliders
+        // report only the thumb's bounds, inside a node of the same class that spans the track.
+        val b = n.parent?.takeIf { it.className == n.className }?.let { p -> Rect().also { p.getBoundsInScreen(it) } }
+            ?.takeIf { it.contains(e.bounds) } ?: e.bounds
+        val frac = (v - r.min) / span
+        val (x, y) = if (b.width() >= b.height()) {
+            val pad = b.height() / 2
+            (b.left + pad + frac * (b.width() - 2 * pad)).toInt() to b.centerY()
+        } else {
+            val pad = b.width() / 2
+            b.centerX() to (b.bottom - pad - frac * (b.height() - 2 * pad)).toInt()
+        }
+        svc.tap(x, y)
+        delay(400)
+        val now = current()
+        return when {
+            reached(now) -> "Set to ${f(now!!)}$note" to false
+            now != null && now != start -> "The slider is now at ${f(now)} (asked for ${f(v)}); call set_value again or drag its thumb to adjust$note" to false
+            else -> "The slider didn't move (it stays at ${f(start)}). Try drag on its thumb, or the app's own +/- buttons." to true
+        }
     }
 
     private suspend fun doScroll(direction: String, el: Element?): Pair<String, Boolean> {
@@ -1288,6 +1416,15 @@ class Agent(
     }
 
     private suspend fun askUser(q: String, options: List<String>): String {
+        eval?.let { e ->
+            e.questions += q
+            event("ask", curStep, q, options.takeIf { it.isNotEmpty() }?.let { Res.str(R.string.ag_event_options, it.joinToString(" / ")) })
+            val answer = e.replies.removeFirstOrNull()
+                ?: return "The user is not available to answer. Continue on your own judgment, or finish with done and say what you needed."
+            log(Res.str(R.string.ag_log_user_replied, answer))
+            event("reply", curStep, answer)
+            return "User replied: $answer"
+        }
         val d = CompletableDeferred<String>()
         reply = d
         question = q
@@ -1338,6 +1475,8 @@ class Agent(
             "display" to android.provider.Settings.ACTION_DISPLAY_SETTINGS,
             "sound" to android.provider.Settings.ACTION_SOUND_SETTINGS,
             "notifications" to "android.settings.NOTIFICATION_SETTINGS",
+            // Do Not Disturb; on Android 15 and later the Modes list, with Do Not Disturb first.
+            "do_not_disturb" to "android.settings.ZEN_MODE_SETTINGS",
             "battery" to android.content.Intent.ACTION_POWER_USAGE_SUMMARY,
             "storage" to android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS,
             "apps" to android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS,
@@ -1499,9 +1638,11 @@ Element list format: `[index] WidgetType "text" (x,y) flags`. (x,y) is the eleme
 - Each turn, first check on the new screen whether the last step worked. If it didn't, try another way (another element, tap_xy, scroll or wait first); never repeat the same failing action more than twice.
 - To open an app, prefer open_app (list_apps shows what is installed, including work-profile apps). To go straight to a web page or a settings page, use open_link or open_settings.
 - To find something in a long list, use scroll_to with its text instead of scrolling step by step; use scroll for just a look further down. While a page loads, use wait_for with text you expect to appear (or disappear) instead of a fixed wait.
-- To move something (home-screen icons, list items, sliders), use drag: it presses, holds and moves; swipe does not hold.
+- To set a slider (volume, brightness, …; "slider value=… range=…" in the element list), use set_value with a value in its range. To move something (home-screen icons, list items), use drag: it presses, holds and moves; swipe does not hold.
 - When you already know several steps in a row (a skill describes them, or a path you are sure of, like Settings → Display → Brightness), do them in one turn with run_steps: each step finds its target by on-screen text and waits for it, and the run stops at the first step that doesn't work, so you can look and continue. Put the text you expect at the end in the last step's expect. Don't use it on screens you haven't seen yet.
 - When ads, permission requests, update prompts or other pop-ups unrelated to the task appear, close or skip them (or pick "later"). Don't grant permissions the task doesn't need.
+- Do only what the task asks. For a lookup, call done as soon as you have the answer: don't open other apps or websites to double-check or gather more, and don't accept cookie or consent prompts on sites the task didn't ask for. Leave device identifiers (IMEI, serial number, MAC address, phone number) out of the answer unless the user asked for them.
+- If an app the task needs isn't installed (open_app and list_apps don't find it), say so with done; don't search app stores or install anything unless the user asked.
 - When required information is missing, or the user must act themselves (log in, verification code, face unlock, payment password), use ask_user. If the user can choose from a few candidates (which contact, which option, continue or not), give 2 to 4 short candidates in options so the user can reply with one tap.
 - This is a multi-turn conversation: the user may follow up on earlier results or ask for something new (see "Earlier conversation"). The user may attach images (screenshots, photos, ...); use their content to understand the task.
 - If the user's message doesn't need the phone (asking about an attached image, following up on an earlier result, chatting), answer directly with done; don't take unnecessary actions.
@@ -1520,7 +1661,7 @@ Element list format: `[index] WidgetType "text" (x,y) flags`. (x,y) is the eleme
 - Write one short sentence of explanation before calling tools.
 """.trimIndent()
 
-        private val CHAT_BLOCKED = setOf("tap", "tap_xy", "long_press", "input", "scroll", "swipe", "drag", "scroll_to")
+        private val CHAT_BLOCKED = setOf("tap", "tap_xy", "long_press", "input", "scroll", "swipe", "drag", "scroll_to", "set_value")
 
         private val CHAT_PROMPT = """
 ## The chat

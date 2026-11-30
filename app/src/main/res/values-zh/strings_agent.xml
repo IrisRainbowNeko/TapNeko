@@ -58,6 +58,7 @@
     <string name="ag_desc_open_app">打开应用「%1$s」</string>
     <string name="ag_desc_drag">拖动 %1$s → %2$s</string>
     <string name="ag_desc_scroll_to">滚动查找「%1$s」</string>
+    <string name="ag_desc_set_value">把 %1$s 设为 %2$s</string>
     <string name="ag_desc_wait_gone">等待「%1$s」消失</string>
     <string name="ag_desc_wait_appear">等待「%1$s」出现</string>
     <string name="ag_desc_open_link">打开链接 %1$s</string>
