@@ -427,7 +427,7 @@ private fun ChatScreen(
                 title = {
                     Column {
                         Text(snap.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(modelLabel(snap, cfg), style = MaterialTheme.typography.labelMedium,
+                        Text(modelLabel(LocalContext.current, snap, cfg), style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 },
@@ -798,15 +798,24 @@ private fun Composer(
 
 
 
-private fun modelLabel(snap: Snap, cfg: AgentConfig): String {
-    val m = (snap.overrideModel ?: cfg.model).ifBlank { "未设置模型" }
-    val e = snap.overrideEffort ?: cfg.effort
-    return if (e.isBlank()) m else "$m · ${effortName(e)}强度"
+private fun modelLabel(ctx: Context, snap: Snap, cfg: AgentConfig): String {
+    val model = snap.overrideModel ?: cfg.model
+    val e = shownEffort(ctx, cfg, model, snap.overrideEffort ?: cfg.effort)
+    val m = model.ifBlank { "未设置模型" }
+    return if (e.isBlank()) m else "$m · ${effortTitle(e)}"
 }
 
-private val EFFORT_NAMES = mapOf("" to "默认", "low" to "低", "medium" to "中", "high" to "高", "xhigh" to "超高", "max" to "极限")
+private val EFFORT_NAMES = mapOf("" to "默认", "none" to "不思考", "minimal" to "最低", "low" to "低", "medium" to "中",
+    "high" to "高", "xhigh" to "超高", "max" to "极限")
 
 private fun effortName(e: String) = EFFORT_NAMES[e] ?: e
+
+/** "X强度", or just "不思考" when thinking is off. */
+private fun effortTitle(e: String) = when (e) { "" -> "默认强度"; "none" -> "不思考"; else -> "${effortName(e)}强度" }
+
+/** [effort] as the level it really means for [model] (e.g. DeepSeek treats medium as high). */
+private fun shownEffort(ctx: Context, cfg: AgentConfig, model: String, effort: String) =
+    Llm.normalizeEffort(effort, Llm.effortLevels(ctx, cfg.provider, model))
 
 /**
  * ChatGPT-style model control: a pill showing "model effort"; tapping it pops up an effort slider with
@@ -820,7 +829,7 @@ private fun ModelPill(snap: Snap, cfg: AgentConfig) {
     var open by remember { mutableStateOf(false) }
     var page by remember { mutableIntStateOf(0) } // 0 = effort, 1 = model list
     val model = snap.overrideModel ?: cfg.model
-    val effort = snap.overrideEffort ?: cfg.effort
+    val effort = shownEffort(ctx, cfg, model, snap.overrideEffort ?: cfg.effort)
     val custom = snap.overrideModel != null || snap.overrideEffort != null
 
     Box {
@@ -849,11 +858,11 @@ private fun ModelPill(snap: Snap, cfg: AgentConfig) {
 private fun EffortPage(model: String, effort: String, cfg: AgentConfig, custom: Boolean, onModels: () -> Unit) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
-    val levels = Llm.EFFORT_LEVELS
+    val levels = Llm.effortLevels(ctx, cfg.provider, model)
     val idx = levels.indexOf(effort).coerceAtLeast(0)
     Box(Modifier.width(290.dp).padding(horizontal = 18.dp, vertical = 10.dp)) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(if (idx == 0) "默认强度" else "${effortName(effort)}强度", style = MaterialTheme.typography.titleLarge, color = cs.primary)
+            Text(effortTitle(levels[idx]), style = MaterialTheme.typography.titleLarge, color = cs.primary)
             Row(
                 Modifier.clip(CircleShape).clickable(onClick = onModels).padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -874,7 +883,7 @@ private fun EffortPage(model: String, effort: String, cfg: AgentConfig, custom: 
             Row(Modifier.fillMaxWidth()) {
                 Text("默认", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                 Spacer(Modifier.weight(1f))
-                Text("极限", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                Text(effortName(levels.last()), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
             }
         }
         if (custom) IconButton(
@@ -900,7 +909,7 @@ private fun ModelPage(snap: Snap, cfg: AgentConfig, effort: String, onBack: () -
         scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { Llm.listModels(cfg) } }
             loading = false
-            r.onSuccess { fetched = it.ids; Prefs.setCachedModels(ctx, cfg.provider, it.ids, it.textOnly, it.withImages) }.onFailure { toast(ctx, "获取模型列表失败：${it.message}") }
+            r.onSuccess { fetched = it.ids; Prefs.setCachedModels(ctx, cfg.provider, it) }.onFailure { toast(ctx, "获取模型列表失败：${it.message}") }
         }
     }
     LaunchedEffect(Unit) { if (fetched.isEmpty() && cfg.apiKey.isNotBlank()) refresh() }
@@ -1216,27 +1225,32 @@ private fun ModelSection(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
                     scope.launch {
                         val r = withContext(Dispatchers.IO) { runCatching { Llm.listModels(cfg) } }
                         loadingModels = false
-                        r.onSuccess { models = it.ids; Prefs.setCachedModels(ctx, cfg.provider, it.ids, it.textOnly, it.withImages) }.onFailure { toast(ctx, "获取模型列表失败：${it.message}") }
+                        r.onSuccess { models = it.ids; Prefs.setCachedModels(ctx, cfg.provider, it) }.onFailure { toast(ctx, "获取模型列表失败：${it.message}") }
                     }
                 }) { Text(if (loadingModels) "获取中…" else "选择") }
             })
 
         Spacer(Modifier.height(18.dp))
-        val idx = Llm.EFFORT_LEVELS.indexOf(cfg.effort.lowercase()).coerceAtLeast(0)
+        val levels = Llm.effortLevels(ctx, cfg.provider, cfg.model)
+        val idx = levels.indexOf(Llm.normalizeEffort(cfg.effort.lowercase(), levels)).coerceAtLeast(0)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("推理强度", style = MaterialTheme.typography.bodyLarge)
             Spacer(Modifier.weight(1f))
-            Text(if (idx == 0) "默认" else Llm.EFFORT_LEVELS[idx], style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary)
+            Text(effortName(levels[idx]), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
-        Slider(value = idx.toFloat(), onValueChange = { setCfg(cfg.copy(effort = Llm.EFFORT_LEVELS[it.toInt()])) },
-            valueRange = 0f..(Llm.EFFORT_LEVELS.size - 1).toFloat(), steps = Llm.EFFORT_LEVELS.size - 2)
+        Slider(value = idx.toFloat(), onValueChange = { setCfg(cfg.copy(effort = levels[it.toInt()])) },
+            valueRange = 0f..(levels.size - 1).toFloat(), steps = levels.size - 2)
         Row(Modifier.fillMaxWidth()) {
-            listOf("默认", "low", "medium", "high", "xhigh", "max").forEachIndexed { i, l ->
-                Text(l, Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+            levels.forEachIndexed { i, l ->
+                Text(effortName(l), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
                     color = if (i == idx) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = when (i) { 0 -> androidx.compose.ui.text.style.TextAlign.Start; Llm.EFFORT_LEVELS.size - 1 -> androidx.compose.ui.text.style.TextAlign.End; else -> androidx.compose.ui.text.style.TextAlign.Center })
+                    textAlign = when (i) { 0 -> androidx.compose.ui.text.style.TextAlign.Start; levels.size - 1 -> androidx.compose.ui.text.style.TextAlign.End; else -> androidx.compose.ui.text.style.TextAlign.Center })
             }
+        }
+        if (cfg.provider == Prefs.PROVIDER_DEEPSEEK) {
+            Spacer(Modifier.height(4.dp))
+            Text("DeepSeek 只有低 / 高 / 极限三档，默认为高；「不思考」会关闭思考，更快更省。",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
         Spacer(Modifier.height(16.dp))

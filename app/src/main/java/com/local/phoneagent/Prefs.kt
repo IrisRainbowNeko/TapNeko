@@ -107,15 +107,21 @@ object Prefs {
         return p.getString("cachedModels.${load(ctx).provider}", "")!!.split('\n').filter { it.isNotBlank() }
     }
 
-    /** Stores a fetched model list; [textOnly] are the ones the provider says take no image input. */
-    fun setCachedModels(ctx: Context, provider: String, models: List<String>, textOnly: Set<String>, withImages: Set<String>) {
+    /** Stores a fetched model list with what the provider reported about images and effort levels. */
+    fun setCachedModels(ctx: Context, provider: String, list: Llm.ModelList) {
         val p = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE)
-        val reported = textOnly + withImages
-        p.edit().putString("cachedModels.$provider", models.joinToString("\n"))
-            .putStringSet("textOnlyModels", (p.getStringSet("textOnlyModels", emptySet())!! - reported) + textOnly)
-            .putStringSet("imageModels", (p.getStringSet("imageModels", emptySet())!! - reported) + withImages)
-            .apply()
+        val reported = list.textOnly + list.withImages
+        val e = p.edit().putString("cachedModels.$provider", list.ids.joinToString("\n"))
+            .putStringSet("textOnlyModels", (p.getStringSet("textOnlyModels", emptySet())!! - reported) + list.textOnly)
+            .putStringSet("imageModels", (p.getStringSet("imageModels", emptySet())!! - reported) + list.withImages)
+        list.efforts.forEach { (model, levels) -> e.putString("efforts.$model", levels.joinToString(",")) }
+        e.apply()
     }
+
+    /** Effort levels [model] supports, if its provider reported them. */
+    fun effortLevels(ctx: Context, model: String): List<String>? =
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).getString("efforts.$model", null)
+            ?.split(',')?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
 
     /** Models known not to accept images: as reported by a provider's model list, else the built-in list. */
     fun isTextOnly(ctx: Context, model: String): Boolean {

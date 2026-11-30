@@ -33,10 +33,41 @@ object Llm {
     /** Effort ladder shown on the slider; "" = let the API pick its default. */
     val EFFORT_LEVELS = listOf("", "low", "medium", "high", "xhigh", "max")
 
+    private val EFFORT_ORDER = listOf("none", "minimal", "low", "medium", "high", "xhigh", "max")
+    private val DEEPSEEK_EFFORTS = listOf("low", "high", "max")
+
+    /**
+     * The slider's levels for [model]: "" (API default) followed by what the model supports, weakest first.
+     * DeepSeek reports its levels in /models (low/high/max) and can also turn thinking off ("none").
+     * Other providers don't say, so they get the full [EFFORT_LEVELS].
+     */
+    fun effortLevels(ctx: android.content.Context, provider: String, model: String): List<String> {
+        val supported = Prefs.effortLevels(ctx, model)
+            ?: if (provider == Prefs.PROVIDER_DEEPSEEK) DEEPSEEK_EFFORTS else return EFFORT_LEVELS
+        val sorted = supported.distinct().sortedBy { EFFORT_ORDER.indexOf(it).let { i -> if (i < 0) 99 else i } }
+        val withOff = if (provider == Prefs.PROVIDER_DEEPSEEK && "none" !in sorted) listOf("none") + sorted else sorted
+        return listOf("") + withOff
+    }
+
+    /** A saved effort shown as a level of [ladder], mapped the way DeepSeek does (medium/xhigh → high, minimal → low). */
+    fun normalizeEffort(e: String, ladder: List<String>): String {
+        if (e in ladder) return e
+        val near = mapOf(
+            "minimal" to listOf("low"), "low" to listOf("minimal", "medium"),
+            "medium" to listOf("high", "low"), "high" to listOf("medium", "xhigh"),
+            "xhigh" to listOf("high", "max"), "max" to listOf("xhigh", "high"),
+        )
+        return near[e]?.firstOrNull { it in ladder } ?: ""
+    }
+
     const val DEEPSEEK_BASE = "https://api.deepseek.com"
 
     /** Model ids plus what the provider says about image input (DeepSeek reports input_modalities). */
-    data class ModelList(val ids: List<String>, val textOnly: Set<String>, val withImages: Set<String>)
+    data class ModelList(
+        val ids: List<String>, val textOnly: Set<String>, val withImages: Set<String>,
+        /** Supported effort levels per model, when the provider reports them. */
+        val efforts: Map<String, List<String>> = emptyMap(),
+    )
 
     /** Fetches the model ids the configured endpoint offers (GET …/models), sorted. */
     fun listModels(c: AgentConfig): ModelList {
@@ -60,12 +91,16 @@ object Llm {
             ?: throw LlmException("返回里没有模型列表: ${resp.toString().take(300)}")
         val textOnly = HashSet<String>()
         val withImages = HashSet<String>()
+        val efforts = HashMap<String, List<String>>()
         val ids = (0 until data.length()).mapNotNull { i ->
             when (val item = data.opt(i)) {
                 is JSONObject -> item.optString("id").ifEmpty { item.optString("name") }.ifEmpty { null }?.also { id ->
                     item.optJSONArray("input_modalities")?.let { m ->
                         val kinds = (0 until m.length()).map { m.optString(it) }
                         if ("image" in kinds) withImages += id else textOnly += id
+                    }
+                    item.optJSONObject("effort")?.optJSONArray("supported_levels")?.let { l ->
+                        efforts[id] = (0 until l.length()).map { l.optString(it) }.filter { it.isNotBlank() }
                     }
                 }
                 is String -> item
@@ -74,7 +109,7 @@ object Llm {
         }.distinct()
         if (ids.isEmpty()) throw LlmException("模型列表是空的")
         // Anthropic lists newest first; keep that. Others: alphabetical.
-        return ModelList(if (c.provider == Prefs.PROVIDER_ANTHROPIC) ids else ids.sorted(), textOnly, withImages)
+        return ModelList(if (c.provider == Prefs.PROVIDER_ANTHROPIC) ids else ids.sorted(), textOnly, withImages, efforts)
     }
 
     /** POST JSON with a couple of retries on 429/5xx/network errors. */

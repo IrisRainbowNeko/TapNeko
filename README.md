@@ -34,7 +34,7 @@ TapNeko 通过无障碍服务读取屏幕，把界面元素和截图交给你配
   - 完全放行：不再询问（会先弹出风险提示）。
 - **每个会话独立的模型和思考强度**：在输入框旁的胶囊按钮里切换，默认跟随设置。
 - **多种模型接口**：Claude（Anthropic Messages）、DeepSeek、OpenAI Responses、OpenAI 兼容的 Chat Completions，可从接口拉取模型列表。每种接口的地址、Key 和模型分开保存，切换后再切回不用重填。
-- **DeepSeek**：选「DeepSeek」并填入 API Key 即可，默认模型 `deepseek-flash`（能看截图）。`deepseek-v4-pro` 只接受文字，会自动改为只发送屏幕元素列表，不发截图。
+- **DeepSeek**：选「DeepSeek」并填入 API Key 即可，默认模型 `deepseek-flash`（能看截图）。`deepseek-v4-pro` 只接受文字，会自动改为只发送屏幕元素列表，不发截图。思考强度按 DeepSeek 实际支持的档位显示：默认 / 不思考 / 低 / 高 / 极限。
 - **Shizuku shell（可选）**：授权 Shizuku 并打开开关后，智能体可以以 shell 身份执行命令；只读命令直接执行，其余按审批模式处理，危险命令始终询问。
 - **悬浮窗**：执行中显示进度和「停止」，任务结束后显示结果卡片（复制 / 详情）。
 - **省 token 的上下文管理**：原生工具调用、Set-of-Mark 截图标注、旧截图压缩为一行摘要、长任务自动压缩上下文。
