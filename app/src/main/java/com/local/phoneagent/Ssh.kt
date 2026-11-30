@@ -9,6 +9,7 @@ import com.jcraft.jsch.JSch
 import com.jcraft.jsch.JSchChangedHostKeyException
 import com.jcraft.jsch.JSchException
 import com.jcraft.jsch.KeyPair
+import com.jcraft.jsch.ProxySOCKS5
 import com.jcraft.jsch.Session
 import com.jcraft.jsch.UIKeyboardInteractive
 import com.jcraft.jsch.UserInfo
@@ -38,12 +39,16 @@ data class SshHost(
     val note: String = "",
     /** Pinned host key ("type base64-blob"), recorded on first connection; blank = not known yet. */
     val hostKey: String = "",
+    /** Group name shown in settings ("" = ungrouped). */
+    val group: String = "",
+    /** Optional SOCKS5 proxy "host:port" to connect through (e.g. a proxy app's mixed port). */
+    val proxy: String = "",
 ) {
     val label get() = "$user@$host" + if (port != 22) ":$port" else ""
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("name", name).put("host", host).put("port", port)
         .put("user", user).put("auth", auth).put("password", password).put("privateKey", privateKey)
-        .put("passphrase", passphrase).put("note", note).put("hostKey", hostKey)
+        .put("passphrase", passphrase).put("note", note).put("hostKey", hostKey).put("group", group).put("proxy", proxy)
 
     companion object {
         const val AUTH_PASSWORD = "password"
@@ -52,9 +57,13 @@ data class SshHost(
 
         fun from(o: JSONObject) = SshHost(o.optString("id"), o.optString("name"), o.optString("host"), o.optInt("port", 22),
             o.optString("user"), o.optString("auth", AUTH_APP_KEY), o.optString("password"), o.optString("privateKey"),
-            o.optString("passphrase"), o.optString("note"), o.optString("hostKey"))
+            o.optString("passphrase"), o.optString("note"), o.optString("hostKey"), o.optString("group").trim(),
+            o.optString("proxy").trim())
     }
 }
+
+/** A host group in settings. [color] indexes the settings palette. */
+data class SshGroup(val name: String, val color: Int = 0)
 
 object Ssh {
     private const val PREFS = "agent_prefs"
@@ -69,14 +78,72 @@ object Ssh {
 
     // ---------------------------------------------------------------- storage
 
+    // Hosts hold passwords and private keys, so they are stored encrypted with a key kept in the Android Keystore.
+    // Older versions stored them as plain JSON under "sshHosts"; that is migrated on the next save.
+
     fun hosts(ctx: Context): List<SshHost> = runCatching {
-        val a = JSONArray(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("sshHosts", "[]"))
+        val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val raw = p.getString("sshHosts.enc", null)?.let { Vault.decrypt(it) } ?: p.getString("sshHosts", "[]")
+        val a = JSONArray(raw)
         (0 until a.length()).map { SshHost.from(a.getJSONObject(it)) }
-    }.getOrDefault(emptyList())
+    }.onFailure { android.util.Log.w("TapNeko", "reading SSH hosts failed", it) }.getOrDefault(emptyList())
 
     fun saveHosts(ctx: Context, hosts: List<SshHost>) {
+        val json = JSONArray().apply { hosts.forEach { put(it.toJson()) } }.toString()
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("sshHosts", JSONArray().apply { hosts.forEach { put(it.toJson()) } }.toString()).apply()
+            .putString("sshHosts.enc", Vault.encrypt(json)).remove("sshHosts").apply()
+    }
+
+    /** Groups in display order: the saved list, then any group a host names that isn't in it yet. */
+    fun groups(ctx: Context, hosts: List<SshHost> = hosts(ctx)): List<SshGroup> {
+        val saved = runCatching {
+            val a = JSONArray(ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("sshGroups", "[]"))
+            (0 until a.length()).map { a.getJSONObject(it).let { o -> SshGroup(o.getString("name"), o.optInt("color")) } }
+        }.getOrDefault(emptyList()).filter { it.name.isNotBlank() }.distinctBy { it.name }
+        val extra = hosts.map { it.group }.filter { it.isNotBlank() && saved.none { g -> g.name == it } }.distinct()
+        return saved + extra.mapIndexed { i, n -> SshGroup(n, saved.size + i) }
+    }
+
+    fun saveGroups(ctx: Context, groups: List<SshGroup>) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("sshGroups",
+            JSONArray().apply { groups.forEach { put(JSONObject().put("name", it.name).put("color", it.color)) } }.toString()).apply()
+    }
+
+    data class ImportResult(val added: Int, val updated: Int, val groups: Int)
+
+    /**
+     * Imports a host list: {"hosts":[{name, group, host, port, user, auth, privateKey, passphrase, password, proxy,
+     * hostKey, note}], "groups":[{name, color}]}. Hosts are matched by name; a match is replaced (keeping its id).
+     */
+    fun importJson(ctx: Context, text: String): ImportResult {
+        val root = JSONObject(text)
+        val arr = root.optJSONArray("hosts") ?: throw IllegalArgumentException("文件里没有 hosts 列表")
+        val incoming = (0 until arr.length()).map { SshHost.from(arr.getJSONObject(it)) }
+            .map { it.copy(name = it.name.trim(), host = it.host.trim(), user = it.user.trim(),
+                auth = it.auth.takeIf { a -> a in setOf(SshHost.AUTH_PASSWORD, SshHost.AUTH_APP_KEY, SshHost.AUTH_KEY) }
+                    ?: SshHost.AUTH_APP_KEY) }
+        val bad = incoming.filter { it.name.isBlank() || it.host.isBlank() || it.user.isBlank() || it.port !in 1..65535 }
+        if (bad.isNotEmpty()) throw IllegalArgumentException("有 ${bad.size} 台主机缺少名称、地址或用户名")
+        val list = hosts(ctx).toMutableList()
+        var added = 0; var updated = 0
+        incoming.distinctBy { it.name }.forEach { h ->
+            val i = list.indexOfFirst { it.name == h.name }
+            if (i >= 0) { list[i] = h.copy(id = list[i].id); updated++ }
+            else { list += h.copy(id = UUID.randomUUID().toString()); added++ }
+        }
+        saveHosts(ctx, list)
+        val groups = groups(ctx, list).toMutableList()
+        val ga = root.optJSONArray("groups")
+        var newGroups = 0
+        if (ga != null) for (k in 0 until ga.length()) {
+            val o = ga.getJSONObject(k); val n = o.optString("name").trim()
+            if (n.isEmpty()) continue
+            val g = SshGroup(n, if (o.has("color")) o.optInt("color") else groups.size)
+            val i = groups.indexOfFirst { it.name == n }
+            if (i >= 0) groups[i] = g else { groups += g; newGroups++ }
+        }
+        saveGroups(ctx, groups)
+        return ImportResult(added, updated, newGroups)
     }
 
     fun upsert(ctx: Context, h: SshHost) {
@@ -91,16 +158,41 @@ object Ssh {
     /** This app's own key pair (Ed25519), created on first use. Returns (OpenSSH private key, public key line). */
     fun appKey(ctx: Context): Pair<String, String> {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val prv = p.getString("sshKey.private", null)
+        val prv = p.getString("sshKey.private.enc", null)?.let { Vault.decrypt(it) } ?: p.getString("sshKey.private", null)
         val pub = p.getString("sshKey.public", null)
-        if (!prv.isNullOrBlank() && !pub.isNullOrBlank()) return prv to pub
+        if (!prv.isNullOrBlank() && !pub.isNullOrBlank()) {
+            if (p.contains("sshKey.private")) // migrate a key stored in plain text by an older version
+                p.edit().putString("sshKey.private.enc", Vault.encrypt(prv)).remove("sshKey.private").apply()
+            return prv to pub
+        }
         val kp = KeyPair.genKeyPair(JSch(), KeyPair.ED25519)
         val prvOut = ByteArrayOutputStream().also { kp.writeOpenSSHv1PrivateKey(it, null) }
         val pubOut = ByteArrayOutputStream().also { kp.writePublicKey(it, "tapneko@" + android.os.Build.MODEL.replace(' ', '-')) }
         kp.dispose()
         val r = prvOut.toString(Charsets.UTF_8.name()) to pubOut.toString(Charsets.UTF_8.name()).trim()
-        p.edit().putString("sshKey.private", r.first).putString("sshKey.public", r.second).apply()
+        p.edit().putString("sshKey.private.enc", Vault.encrypt(r.first)).putString("sshKey.public", r.second).apply()
         return r
+    }
+
+    /** Addresses Android 17 treats as "local network" (needs ACCESS_LOCAL_NETWORK when targeting API 37). */
+    fun isLanAddress(host: String): Boolean {
+        val h = host.trim().lowercase().removePrefix("[").removeSuffix("]")
+        if (h.isEmpty() || h == "localhost" || h.startsWith("127.") || h == "::1") return false
+        val v4 = h.split('.').mapNotNull { it.toIntOrNull() }.takeIf { it.size == 4 && h.count { c -> c == '.' } == 3 }
+        if (v4 != null) {
+            val (a, b) = v4
+            return a == 10 || (a == 172 && b in 16..31) || (a == 192 && b == 168) || (a == 169 && b == 254)
+        }
+        if (':' in h) return h.startsWith("fe8") || h.startsWith("fe9") || h.startsWith("fea") || h.startsWith("feb") ||
+                h.startsWith("fc") || h.startsWith("fd")
+        return '.' !in h || h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home") || h.endsWith(".internal")
+    }
+
+    /** True when [h] can't be reached because Android 17's local-network permission is missing. */
+    fun needsLocalNetwork(ctx: Context, h: SshHost): Boolean {
+        val dial = runCatching { parseProxy(h.proxy)?.first }.getOrNull() ?: h.host
+        return android.os.Build.VERSION.SDK_INT >= 37 && isLanAddress(dial) &&
+            ctx.checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") != android.content.pm.PackageManager.PERMISSION_GRANTED
     }
 
     // ---------------------------------------------------------------- connecting
@@ -150,6 +242,14 @@ object Ssh {
         }
         val s = jsch.getSession(h.user, h.host.trim(), h.port)
         s.setConfig("StrictHostKeyChecking", "yes")
+        if (h.hostKey.isNotBlank()) {
+            // Ask for the pinned key's type first; otherwise the server may offer another of its keys and look "changed".
+            val type = h.hostKey.substringBefore(' ')
+            val first = if (type == "ssh-rsa") listOf("rsa-sha2-512", "rsa-sha2-256", "ssh-rsa") else listOf(type)
+            val rest = (s.getConfig("server_host_key") ?: "").split(',').filter { it.isNotBlank() && it !in first }
+            s.setConfig("server_host_key", (first + rest).joinToString(","))
+        }
+        parseProxy(h.proxy)?.let { (ph, pp) -> s.setProxy(ProxySOCKS5(ph, pp)) }
         s.setConfig("PreferredAuthentications",
             if (h.auth == SshHost.AUTH_PASSWORD) "password,keyboard-interactive" else "publickey")
         if (h.auth == SshHost.AUTH_PASSWORD) {
@@ -162,7 +262,7 @@ object Ssh {
         } catch (e: JSchException) {
             changed?.let { (a, b) -> throw HostKeyChanged(a, b) }
             if (e is JSchChangedHostKeyException) throw HostKeyChanged(fingerprint(h.hostKey), "?")
-            throw Exception(explain(e), e)
+            throw Exception(explain(e, h), e)
         }
         return Conn(h, s, seenKey)
     }
@@ -232,8 +332,27 @@ object Ssh {
         pinned.substringBefore(' ') + " SHA256:" + Base64.encodeToString(d, Base64.NO_WRAP or Base64.NO_PADDING)
     }.getOrDefault(pinned)
 
-    private fun explain(e: JSchException): String {
+    /** "host:port" (or "[v6]:port", or a bare host meaning port 1080) → pair; null when blank. */
+    fun parseProxy(p: String): Pair<String, Int>? {
+        val t = p.trim().removePrefix("socks5://").removePrefix("socks://").trimEnd('/')
+        if (t.isEmpty()) return null
+        val host: String; val port: Int
+        if (t.startsWith("[")) {
+            host = t.substringAfter('[').substringBefore(']')
+            port = t.substringAfter("]:", "1080").toIntOrNull() ?: throw IllegalArgumentException("代理端口不对：$p")
+        } else if (t.count { it == ':' } == 1) {
+            host = t.substringBefore(':')
+            port = t.substringAfter(':').toIntOrNull() ?: throw IllegalArgumentException("代理端口不对：$p")
+        } else { host = t; port = 1080 }
+        if (host.isBlank() || port !in 1..65535) throw IllegalArgumentException("代理地址不对：$p")
+        return host to port
+    }
+
+    private fun explain(e: JSchException, h: SshHost): String {
         val m = e.message ?: e.toString()
+        if (e is com.jcraft.jsch.JSchProxyException || m.startsWith("ProxySOCKS5"))
+            return "通过代理 ${h.proxy} 连接失败：" + (if (m.contains("ConnectException") || m.contains("refused", true))
+                "代理没有在运行（确认代理 App 已打开，端口对不对）" else m.substringAfter(": ").ifBlank { m })
         return when {
             m.contains("Auth fail", true) || m.contains("Auth cancel", true) ->
                 "认证失败：用户名、密码或密钥不对（用本机密钥时，要先把公钥加进远程电脑的 ~/.ssh/authorized_keys）"
@@ -244,5 +363,35 @@ object Ssh {
             m.contains("invalid privatekey", true) -> "私钥格式无法识别（支持 OpenSSH / PEM 格式的 Ed25519、ECDSA、RSA 私钥）"
             else -> m
         }
+    }
+}
+
+/** AES-GCM with a key that never leaves the Android Keystore. Values are "base64(iv | ciphertext)". */
+internal object Vault {
+    private const val ALIAS = "tapneko.ssh"
+
+    private fun key(): javax.crypto.SecretKey {
+        val ks = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? javax.crypto.SecretKey)?.let { return it }
+        val gen = javax.crypto.KeyGenerator.getInstance(android.security.keystore.KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(android.security.keystore.KeyGenParameterSpec.Builder(ALIAS,
+            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256).build())
+        return gen.generateKey()
+    }
+
+    fun encrypt(plain: String): String {
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.ENCRYPT_MODE, key())
+        return Base64.encodeToString(c.iv + c.doFinal(plain.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+    }
+
+    fun decrypt(enc: String): String {
+        val all = Base64.decode(enc, Base64.NO_WRAP)
+        val c = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(javax.crypto.Cipher.DECRYPT_MODE, key(), javax.crypto.spec.GCMParameterSpec(128, all, 0, 12))
+        return String(c.doFinal(all, 12, all.size - 12), Charsets.UTF_8)
     }
 }

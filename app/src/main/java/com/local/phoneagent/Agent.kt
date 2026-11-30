@@ -153,6 +153,7 @@ class Agent(
         shellEnabled = config.allowShell && ShizukuShell.state() == ShizukuShell.State.READY
         log(if (shellEnabled) "Shizuku：可用" else "Shizuku：未启用")
         sshHosts = Ssh.hosts(svc).filter { it.name.isNotBlank() && it.host.isNotBlank() && it.user.isNotBlank() }
+            .let { l -> val order = Ssh.groups(svc, l).map { it.name }; l.sortedBy { if (it.group.isBlank()) -1 else order.indexOf(it.group) } }
         if (sshHosts.isNotEmpty()) log("SSH 主机：" + sshHosts.joinToString("、") { "${it.name}（${it.label}）" })
 
         // Text-only models (e.g. deepseek-v4-pro) silently ignore images: don't send any, and say so.
@@ -718,6 +719,8 @@ class Agent(
 
     private suspend fun sshConn(h: SshHost): Ssh.Conn {
         sshConns[h.id]?.takeIf { it.connected }?.let { return it }
+        if (Ssh.needsLocalNetwork(svc, h)) throw Exception("「${h.name}」在局域网里（${h.host}），TapNeko 还没有「本地网络」权限，" +
+            "Android 17 会拦下这个连接。请用户在 TapNeko 设置的 SSH 主机里打开这台主机点「测试连接」并允许权限，然后再试。")
         setOverlay("第 $curStep 步：连接「${h.name}」（${h.label}）…")
         val c = withContext(Dispatchers.IO) { Ssh.connect(svc, h) }
         sshConns[h.id] = c
@@ -913,11 +916,16 @@ class Agent(
             append(if (provider == Prefs.PROVIDER_ANTHROPIC) CLAUDE_NOTES else OPENAI_NOTES)
             if (shell) append("\n\n").append(SHELL_PROMPT)
             if (ssh.isNotEmpty()) {
-                append("\n\n## SSH\n你可以用 ssh 工具在用户的电脑上执行命令。可用的主机：\n")
-                ssh.forEach { h ->
-                    append("- ").append(h.name).append("（").append(h.label).append("）")
-                    if (h.note.isNotBlank()) append("：").append(h.note.trim().replace('\n', ' '))
-                    append("\n")
+                append("\n\n## SSH\n你可以用 ssh 工具在用户的电脑上执行命令。可用的主机")
+                append(if (ssh.any { it.group.isNotBlank() }) "（按用户设置的分组列出）：\n" else "：\n")
+                val order = ssh.map { it.group }.distinct().sortedBy { if (it.isBlank()) 0 else 1 }
+                order.forEach { g ->
+                    if (g.isNotBlank()) append("分组「").append(g).append("」：\n")
+                    ssh.filter { it.group == g }.forEach { h ->
+                        append("- ").append(h.name).append("（").append(h.label).append("）")
+                        if (h.note.isNotBlank()) append("：").append(h.note.trim().replace('\n', ' '))
+                        append("\n")
+                    }
                 }
                 append(SSH_PROMPT)
             }
