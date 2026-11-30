@@ -81,7 +81,8 @@ object PhoneTools {
                 required = listOf("question"))))
         if (shell) {
             add(ToolDef("shell", "Run a command with adb shell privileges through Shizuku; returns the exit code and output. Use it only when " +
-                    "the UI can't do the job or this is clearly more reliable.",
+                    "the UI can't do the job or this is clearly more reliable. Never run uiautomator or touch accessibility settings: it " +
+                    "disconnects TapNeko's accessibility service and ends the task.",
                 obj("command" to str("The command to run"), required = listOf("command"))))
         }
         if (sshHosts.isNotEmpty()) {

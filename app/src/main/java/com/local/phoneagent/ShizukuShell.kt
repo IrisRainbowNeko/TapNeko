@@ -88,7 +88,7 @@ object ShizukuShell {
                 s.exec(command, timeoutMs)
             } catch (e: Exception) {
                 service = null
-                "failed to run: ${e.message}"
+                "failed to run: ${e.message ?: e.javaClass.simpleName} (the Shizuku service connection was lost; try again)"
             }
         }
     }
