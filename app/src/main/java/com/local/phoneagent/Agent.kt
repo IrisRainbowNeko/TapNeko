@@ -198,7 +198,7 @@ class Agent(
         var lastState: ScreenState? = null
 
         var step = 0
-        while (step < config.maxSteps) {
+        while (config.maxSteps <= 0 || step < config.maxSteps) { // 0 = no limit
             coroutineContext.ensureActive()
             if (isFinished) return
 
@@ -467,7 +467,7 @@ class Agent(
             warnings.forEach { append("⚠ ").append(it).append('\n') }
             append('\n')
         }
-        append("# Current screen (step $step/${config.maxSteps})\n")
+        append("# Current screen (step $step" + (if (config.maxSteps > 0) "/${config.maxSteps}" else "") + ")\n")
         append("Foreground app: ").append(s.appLabel).append(" (").append(s.packageName).append(")\n")
         append("Coordinate range: ").append((s.screenWidth * s.scale).toInt()).append('x')
             .append((s.screenHeight * s.scale).toInt()).append(" (the screenshot and element coordinates share this system)\n")

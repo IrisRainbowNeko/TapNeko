@@ -136,6 +136,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -1173,9 +1174,9 @@ private fun SettingsScreen(shizuku: ShizukuShell.State, cfg: AgentConfig, setCfg
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("最大步数", style = MaterialTheme.typography.bodyLarge)
-                    Text("到达后自动停止", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (cfg.maxSteps > 0) "到达后自动停止；点数字可直接输入，0 表示不限" else "不限步数，直到完成或你按停止", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Stepper(cfg.maxSteps, 5, 200, step = 5) { setCfg(cfg.copy(maxSteps = it)) }
+                Stepper(cfg.maxSteps, 0, step = 5) { setCfg(cfg.copy(maxSteps = it)) }
             }
         }
 
@@ -1384,12 +1385,29 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChang
 }
 
 @Composable
-private fun Stepper(value: Int, min: Int, max: Int, step: Int, onChange: (Int) -> Unit) {
+private fun Stepper(value: Int, min: Int, max: Int = Int.MAX_VALUE, step: Int, onChange: (Int) -> Unit) {
     val cs = MaterialTheme.colorScheme
+    // The number is also a text field: tap it to type any value (kept while typing, saved once it parses).
+    var text by remember(value) { mutableStateOf("$value") }
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     Row(Modifier.clip(CircleShape).background(cs.surfaceContainerHighest), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = { onChange((value - step).coerceAtLeast(min)) }, enabled = value > min) { Text("−", style = MaterialTheme.typography.titleMedium) }
-        Text("$value", style = MaterialTheme.typography.titleMedium, modifier = Modifier.width(44.dp),
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        androidx.compose.foundation.text.BasicTextField(
+            value = text,
+            onValueChange = { t ->
+                val digits = t.filter(Char::isDigit).take(6)
+                text = digits
+                digits.toIntOrNull()?.takeIf { it in min..max }?.let { if (it != value) onChange(it) }
+            },
+            singleLine = true,
+            textStyle = MaterialTheme.typography.titleMedium.copy(color = cs.onSurface,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(cs.primary),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number,
+                imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+            keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { focus.clearFocus() }),
+            modifier = Modifier.width(56.dp).onFocusChanged { if (!it.isFocused) text = "$value" },
+        )
         TextButton(onClick = { onChange((value + step).coerceAtMost(max)) }, enabled = value < max) { Text("+", style = MaterialTheme.typography.titleMedium) }
     }
 }
