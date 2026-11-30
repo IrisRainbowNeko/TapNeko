@@ -6,3 +6,12 @@
 # Keep stack traces readable in the run log.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile
+# JSch creates its ciphers, key exchanges and signatures by class name from its config table.
+-keep class com.jcraft.jsch.** { *; }
+-dontwarn com.jcraft.jsch.**
+-dontwarn org.apache.logging.log4j.**
+-dontwarn org.slf4j.**
+-dontwarn com.sun.jna.**
+-dontwarn org.newsclub.**
+-dontwarn javax.naming.**
+-dontwarn org.ietf.jgss.**

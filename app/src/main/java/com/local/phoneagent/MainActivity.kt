@@ -241,9 +241,9 @@ private fun snapshot(ctx: Context): Snap {
     )
 }
 
-private fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+internal fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
 
-private fun copy(ctx: Context, text: String) {
+internal fun copy(ctx: Context, text: String) {
     ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("TapNeko", text))
     toast(ctx, "已复制")
 }
@@ -1171,6 +1171,8 @@ private fun SettingsScreen(shizuku: ShizukuShell.State, cfg: AgentConfig, setCfg
             }
         }
 
+        SshSection()
+
         Text(
             "屏幕内容（包括截图）会发送给你配置的模型服务。\nChat 兼容 = /chat/completions；Responses = OpenAI /responses。",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1185,7 +1187,7 @@ private fun SettingsScreen(shizuku: ShizukuShell.State, cfg: AgentConfig, setCfg
 }
 
 @Composable
-private fun Section(title: String, subtitle: String?, content: @Composable ColumnScope.() -> Unit) {
+internal fun Section(title: String, subtitle: String?, content: @Composable ColumnScope.() -> Unit) {
     Card(shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.padding(18.dp)) {

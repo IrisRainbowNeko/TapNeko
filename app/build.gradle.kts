@@ -11,8 +11,8 @@ android {
         applicationId = "com.local.phoneagent"
         minSdk = 30
         targetSdk = 37
-        versionCode = 28
-        versionName = "0.11.1"
+        versionCode = 29
+        versionName = "0.12.0"
     }
     buildTypes {
         release {
@@ -51,4 +51,7 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")
+    // SSH client; BouncyCastle supplies Ed25519 keys and curve25519 key exchange on Android.
+    implementation("com.github.mwiede:jsch:2.28.8")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87")
 }

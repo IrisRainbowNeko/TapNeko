@@ -27,7 +27,7 @@ object PhoneTools {
 
     private val sensitive = "sensitive" to bool("这个动作是否是付款、转账、下单、发送消息/邮件、发布、删除数据等难以撤回的操作")
 
-    fun defs(shell: Boolean): List<ToolDef> = buildList {
+    fun defs(shell: Boolean, sshHosts: List<String> = emptyList()): List<ToolDef> = buildList {
         add(ToolDef("tap", "点击屏幕元素列表中编号为 index 的元素（截图上同一编号的彩色框）。",
             obj("index" to int("元素编号"), sensitive, required = listOf("index"))))
         add(ToolDef("tap_xy", "点击坐标。只在元素列表里没有、但截图上能看到目标时使用。坐标与截图同一坐标系。",
@@ -66,6 +66,15 @@ object PhoneTools {
         if (shell) {
             add(ToolDef("shell", "通过 Shizuku 以 adb shell 权限执行命令，返回退出码和输出。只在界面操作做不到、或明显更可靠时使用。",
                 obj("command" to str("要执行的命令"), required = listOf("command"))))
+        }
+        if (sshHosts.isNotEmpty()) {
+            add(ToolDef("ssh", "通过 SSH 在用户的电脑上执行一条 shell 命令，返回退出码和输出（stdout/stderr）。" +
+                    "每次调用都是一个新的非交互 shell（没有终端，cd 和环境变量不会保留到下一次；需要时用 cd 目录 && 命令）。" +
+                    "不改变手机屏幕，可以在一轮里调用多次。",
+                obj("host" to enum("主机名称（设置里添加的电脑）", *sshHosts.toTypedArray()),
+                    "command" to str("要执行的命令（bash 语法），不能需要交互输入"),
+                    "timeout" to int("超时秒数，默认 60，最大 600；耗时更长的任务用 nohup 放到后台"),
+                    required = listOf("host", "command"))))
         }
         add(ToolDef("done", "结束任务。message 会作为结果卡片直接展示给用户。",
             obj("success" to bool("任务是否完成"),
