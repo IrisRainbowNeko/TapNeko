@@ -87,6 +87,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,9 +102,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -805,10 +804,11 @@ private fun Composer(
                 IconButton(onClick = onAttach, enabled = !snap.running && attachments.size < MAX_ATTACHMENTS) {
                     Icon(Icons.Default.Add, "添加图片")
                 }
-                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(end = 8.dp),
+                // The model pill gives up width first (its name ellipsizes) so nothing slides under the send button.
+                Row(Modifier.weight(1f).padding(end = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     ApprovalPill(cfg, setCfg)
-                    ModelPill(snap, cfg)
+                    ModelPill(snap, cfg, Modifier.weight(1f, fill = false))
                 }
                 if (busy) {
                     FilledIconButton(onClick = onStop, colors = IconButtonDefaults.filledIconButtonColors(
@@ -856,7 +856,7 @@ private fun shownEffort(ctx: Context, cfg: AgentConfig, model: String, effort: S
  * Changes apply to this conversation only.
  */
 @Composable
-private fun ModelPill(snap: Snap, cfg: AgentConfig) {
+private fun ModelPill(snap: Snap, cfg: AgentConfig, modifier: Modifier = Modifier) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     var open by remember { mutableStateOf(false) }
@@ -865,11 +865,11 @@ private fun ModelPill(snap: Snap, cfg: AgentConfig) {
     val effort = shownEffort(ctx, cfg, model, snap.overrideEffort ?: cfg.effort)
     val custom = snap.overrideModel != null || snap.overrideEffort != null
 
-    Box {
+    Box(modifier) {
         Surface(onClick = { page = 0; open = true }, shape = CircleShape, color = cs.surfaceContainerHighest) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(model.ifBlank { "选择模型" }, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 130.dp),
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).widthIn(max = 130.dp),
                     color = if (custom) cs.primary else cs.onSurface)
                 if (effort.isNotBlank()) {
                     Spacer(Modifier.width(5.dp))
@@ -1200,6 +1200,7 @@ private fun Section(title: String, subtitle: String?, content: @Composable Colum
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ModelSection(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
     val ctx = LocalContext.current
@@ -1213,9 +1214,10 @@ private fun ModelSection(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
     Section("模型服务", null) {
         val providers = listOf(Prefs.PROVIDER_ANTHROPIC to "Claude", Prefs.PROVIDER_DEEPSEEK to "DeepSeek",
             Prefs.PROVIDER_OPENAI to "Chat 兼容", Prefs.PROVIDER_RESPONSES to "Responses")
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            providers.forEachIndexed { i, (id, label) ->
-                SegmentedButton(
+        // Chips wrap onto a second line on narrow screens (segmented buttons truncated "DeepSeek" at 360dp).
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            providers.forEach { (id, label) ->
+                FilterChip(
                     selected = cfg.provider == id,
                     onClick = {
                         if (id != cfg.provider) {
@@ -1227,9 +1229,10 @@ private fun ModelSection(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
                             testResult = null
                         }
                     },
-                    shape = SegmentedButtonDefaults.itemShape(i, providers.size),
-                    icon = {},
-                    label = { Text(label, maxLines = 1, softWrap = false, style = MaterialTheme.typography.labelMedium) },
+                    label = { Text(label, maxLines = 1) },
+                    leadingIcon = if (cfg.provider == id) {
+                        { Icon(Icons.Default.Check, null, Modifier.size(FilterChipDefaults.IconSize)) }
+                    } else null,
                 )
             }
         }
