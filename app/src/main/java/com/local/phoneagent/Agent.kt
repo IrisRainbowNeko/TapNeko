@@ -178,9 +178,11 @@ class Agent(
         }
         if (history.isNotEmpty()) log("💬 第 ${history.size + 1} 轮对话")
 
+        val skills = Skills.enabled(svc)
+        if (skills.isNotEmpty()) log("技能：" + skills.joinToString("、") { it.name })
         // show_chat/hide_chat only make sense on the user's screen; the background screen never covers the chat.
-        val tools = PhoneTools.defs(shellEnabled, sshHosts.map { it.name }, chat = !background)
-        val system = systemPrompt(config.provider, shellEnabled, sshHosts, background)
+        val tools = PhoneTools.defs(shellEnabled, sshHosts.map { it.name }, chat = !background, skills = skills.isNotEmpty())
+        val system = systemPrompt(config.provider, shellEnabled, sshHosts, background, skills)
         var session = client.session(system, tools)
         var segment = 1
         var segmentSteps = 0
@@ -260,7 +262,7 @@ class Agent(
             // ---- ask the model
             setOverlay("第 $step 步：思考中…（${state.appLabel}）")
             val (obs, brief) = if (reuseScreen) {
-                val t = "Plan recorded. The screen is exactly the same as last turn (still step $step); call the next action tool now."
+                val t = "Done. The screen is exactly the same as last turn (still step $step); call the next action tool now."
                 t to t
             } else if (sameScreen) {
                 val t = "Step $step. Last turn only ran SSH commands and did not touch the phone, so the screen was not read again " +
@@ -355,7 +357,7 @@ class Agent(
             log("#$step 📊 " + (if (u != null) "输入 ${u.input}（缓存 ${pct(u.cached, u.input)}） 输出 ${u.output}（推理 ${u.reasoning}） · " else "") +
                     "观察 ${secs(tModel - tObserve)}s 模型 ${secs(tAct - tModel)}s 动作 ${secs(tEnd - tAct)}s")
             lastTurnChangedUi = screenChanged || turn.calls.any { it.name == "input" }
-            planOnlyTurns = if (turn.calls.all { it.name == "update_plan" }) planOnlyTurns + 1 else 0
+            planOnlyTurns = if (turn.calls.all { it.name in PhoneTools.NO_SCREEN }) planOnlyTurns + 1 else 0
             sshOnlyTurn = turn.calls.any { it.name == "ssh" } && turn.calls.all { it.name in setOf("ssh", "update_plan") }
         }
         finish(false, "已达到最大步数（${config.maxSteps}），任务未完成")
@@ -379,6 +381,10 @@ class Agent(
         "scroll" -> c.args.optString("direction") + c.args.optInt("index", -1)
         "system_button" -> c.args.optString("button")
         "open_app" -> c.args.optString("app")
+        "drag" -> listOf("from_index", "from_x", "from_y", "to_index", "to_x", "to_y").joinToString(",") { c.args.optInt(it, -1).toString() }
+        "scroll_to", "wait_for" -> c.args.optString("text") + c.args.optString("direction")
+        "open_link" -> c.args.optString("url")
+        "open_settings" -> c.args.optString("page") + c.args.optString("package")
         "shell" -> c.args.optString("command")
         "ssh" -> c.args.optString("host") + ":" + c.args.optString("command")
         else -> ""
@@ -501,6 +507,13 @@ class Agent(
             "swipe" -> "滑动 (${a.optInt("x1")},${a.optInt("y1")})→(${a.optInt("x2")},${a.optInt("y2")})"
             "system_button" -> BUTTON_CN[a.optString("button")] ?: "系统按键 ${a.optString("button")}"
             "open_app" -> "打开应用「${a.optString("app")}」"
+            "drag" -> "拖动 ${point(a, "from", s)} → ${point(a, "to", s)}"
+            "scroll_to" -> "滚动查找「${a.optString("text")}」"
+            "wait_for" -> if (a.optBoolean("gone")) "等待「${a.optString("text")}」消失" else "等待「${a.optString("text")}」出现"
+            "open_link" -> "打开链接 ${a.optString("url")}"
+            "open_settings" -> "打开设置页「${a.optString("page")}」" + a.optString("package").let { if (it.isNotBlank()) "（$it）" else "" }
+            "list_apps" -> "查看已安装的应用" + a.optString("query").let { if (it.isNotBlank()) "（$it）" else "" }
+            "use_skill" -> "查看技能「${a.optString("name")}」"
             "show_chat" -> "回到 TapNeko 对话页"
             "hide_chat" -> "切到手机屏幕"
             "wait" -> "等待 ${a.optDouble("seconds", 2.0)} 秒"
@@ -532,6 +545,13 @@ class Agent(
             "swipe" -> "swipe ${xy("x1", "y1")}→${xy("x2", "y2")}"
             "system_button" -> "system_button ${a.optString("button")}"
             "open_app" -> "open_app \"${a.optString("app")}\""
+            "drag" -> "drag ${point(a, "from", s)}→${point(a, "to", s)}"
+            "scroll_to" -> "scroll_to \"${a.optString("text")}\""
+            "wait_for" -> "wait_for \"${a.optString("text")}\"" + if (a.optBoolean("gone")) " gone" else ""
+            "open_link" -> "open_link ${a.optString("url")}"
+            "open_settings" -> "open_settings ${a.optString("page")} ${a.optString("package")}".trim()
+            "list_apps" -> "list_apps ${a.optString("query")}".trim()
+            "use_skill" -> "use_skill \"${a.optString("name")}\""
             "show_chat" -> "show_chat"
             "hide_chat" -> "hide_chat"
             "wait" -> "wait ${a.optDouble("seconds", 2.0)}s"
@@ -544,9 +564,19 @@ class Agent(
         }
     }
 
+    /** "[3] Button "x"" or "(x,y)" for drag's from_/to_ end. */
+    private fun point(a: JSONObject, end: String, s: ScreenState): String {
+        if (a.has("${end}_index")) {
+            val i = a.optInt("${end}_index", -1)
+            val e = s.elements[i] ?: return "[$i]"
+            return "[$i]" + if (e.label.isNotEmpty()) " \"${e.label.take(20)}\"" else ""
+        }
+        return "(${a.optInt("${end}_x")},${a.optInt("${end}_y")})"
+    }
+
     /** What the chat's agent view shows under an action: command output and errors, not routine confirmations. */
     private fun uiDetail(tool: String, out: String, isError: Boolean): String? =
-        if (isError || tool == "shell" || tool == "ssh") out.take(400) else null
+        if (isError || tool == "shell" || tool == "ssh" || tool == "list_apps") out.take(400) else null
 
     /** Runs one tool call. Returns (output for the model, isError). */
     private suspend fun execute(c: ToolCall, s: ScreenState, desc: String): Pair<String, Boolean> {
@@ -561,7 +591,8 @@ class Agent(
 
         // Approval gate for irreversible actions.
         if (c.name in GATED_ACTIONS) {
-            val label = elementOrNull?.label ?: ""
+            // A drag is judged by where it drops (e.g. an "Uninstall" or "Delete" area).
+            val label = (if (c.name == "drag") s.elements[a.optInt("to_index", -1)] else elementOrNull)?.label ?: ""
             val why = when {
                 a.optBoolean("sensitive", false) -> "the agent marked it as hard to undo (sensitive)"
                 SENSITIVE.containsMatchIn(label) -> "the target element \"$label\" contains a pay/send/delete keyword"
@@ -618,6 +649,26 @@ class Agent(
                 else -> "button must be back/home/recents/notifications" to true
             }
             "open_app" -> openApp(a.optString("app"))
+            "drag" -> {
+                fun end(e: String): Pair<Int, Int>? = when {
+                    a.has("${e}_index") -> s.elements[a.optInt("${e}_index", -1)]?.let { center(it) }
+                    a.has("${e}_x") && a.has("${e}_y") -> xy("${e}_x", "${e}_y")
+                    else -> null
+                }
+                val from = end("from") ?: return "Give the start as from_index, or from_x and from_y (an index from the current list)." to true
+                val to = end("to") ?: return "Give the end as to_index, or to_x and to_y (an index from the current list)." to true
+                val ok = svc.drag(from.first, from.second, to.first, to.second,
+                    a.optLong("hold_ms", 700).coerceIn(0, 3000), a.optLong("duration_ms", 700).coerceIn(100, 5000),
+                    a.optLong("end_hold_ms", 400).coerceIn(0, 5000))
+                if (ok) "Dragged" to false else "Drag failed" to true
+            }
+            "scroll_to" -> scrollTo(a.optString("text").trim(), a.optString("direction", "down"), elementOrNull?.takeIf { it.scrollable },
+                a.optInt("max_scrolls", 15).coerceIn(1, 40))
+            "wait_for" -> waitFor(a.optString("text").trim(), a.optBoolean("gone", false), a.optDouble("timeout", 10.0).coerceIn(1.0, 30.0))
+            "open_link" -> openLink(a.optString("url").trim())
+            "open_settings" -> openSettings(a.optString("page").trim(), a.optString("package").trim())
+            "list_apps" -> listApps(a.optString("query").trim()) to false
+            "use_skill" -> useSkill(a.optString("name"))
             "hide_chat" -> if (!MainActivity.inFront()) "The chat is not in front; the screen already shows the phone." to false
             else {
                 svc.onMain { MainActivity.stepAside() }
@@ -845,15 +896,115 @@ class Agent(
         val (match, err) = svc.findApp(name)
         if (match == null) return (err ?: "App not found") to true
         // An app can only be on one screen: launching it here would pull it away from the user.
-        if (svc.background && VirtualScreen.inUseOnMainScreen(svc, match.second)) {
-            if (!confirm("「${match.first}」正在你的屏幕上打开着，要把它移到后台屏幕吗？（会从你的屏幕上消失）")) {
-                return "${match.first} is open on the user's screen and the user declined to move it to the background screen. " +
+        if (svc.background && VirtualScreen.inUseOnMainScreen(svc, match.pkg)) {
+            if (!confirm("「${match.label}」正在你的屏幕上打开着，要把它移到后台屏幕吗？（会从你的屏幕上消失）")) {
+                return "${match.display} is open on the user's screen and the user declined to move it to the background screen. " +
                         "Do the task without it, or ask the user with ask_user." to true
             }
         }
         svc.openApp(match)?.let { return it to true }
         delay(1500)
-        return "Launched ${match.first}" to false
+        return "Launched ${match.display}" to false
+    }
+
+    /** The screen the task drives, read again (after scrolling or while waiting). */
+    private fun readNow(): ScreenState =
+        svc.reader.read(svc.modelScale, svc.screenWidth, svc.screenHeight, if (svc.background) svc.bgDisplay else -1)
+
+    /** Lines of the element list that mention [q] (case-insensitive). */
+    private fun hits(st: ScreenState, q: String): List<String> =
+        st.description.lineSequence()
+            .filter { line -> !line.startsWith("==") && QUOTED.findAll(line).any { it.groupValues[1].contains(q, ignoreCase = true) } }
+            .map { it.trim() }.take(6).toList()
+
+    private suspend fun scrollTo(text: String, direction: String, area: Element?, max: Int): Pair<String, Boolean> {
+        if (text.isEmpty()) return "text is required" to true
+        if (direction !in DIR_CN) return "direction must be up/down/left/right" to true
+        // Without an index, scroll the biggest scrollable area (the main list) rather than the middle of the screen.
+        val target = area ?: lastScrollable()
+        var st = readNow()
+        for (i in 0..max) {
+            hits(st, text).takeIf { it.isNotEmpty() }?.let { found ->
+                return ("Found \"$text\"" + (if (i > 0) " after $i scroll(s)" else " (already on screen)") +
+                        ". It is on screen now; use the indexes from the next element list. Matching lines:\n" + found.joinToString("\n")) to false
+            }
+            if (i == max) break
+            setOverlay("第 $curStep 步：滚动查找「${text.take(20)}」…（${i + 1}）")
+            val before = st.description
+            doScroll(direction, target).let { (out, err) -> if (err) return out to true }
+            svc.waitForIdle(300, 1500)
+            st = readNow()
+            if (st.description == before) return "Reached the end of the list after $i scroll(s) ($direction); \"$text\" is not on this page. " +
+                    "Try the other direction, another area, or search instead." to true
+        }
+        return "\"$text\" not found after $max scrolls ($direction)." to true
+    }
+
+    private fun lastScrollable(): Element? =
+        runCatching { readNow().elements.values.filter { it.scrollable }.maxByOrNull { it.bounds.width().toLong() * it.bounds.height() } }.getOrNull()
+
+    private suspend fun waitFor(text: String, gone: Boolean, timeoutS: Double): Pair<String, Boolean> {
+        if (text.isEmpty()) return "text is required" to true
+        val deadline = android.os.SystemClock.elapsedRealtime() + (timeoutS * 1000).toLong()
+        var first = true
+        while (true) {
+            if (!first) delay(700)
+            first = false
+            val found = hits(readNow(), text)
+            if (!gone && found.isNotEmpty()) return "\"$text\" is on screen. Matching lines:\n" + found.joinToString("\n") to false
+            if (gone && found.isEmpty()) return "\"$text\" is gone from the screen." to false
+            if (android.os.SystemClock.elapsedRealtime() >= deadline) break
+            setOverlay("第 $curStep 步：等待「${text.take(20)}」${if (gone) "消失" else "出现"}…")
+        }
+        return (if (gone) "\"$text\" is still on screen after ${timeoutS.toInt()}s." else "\"$text\" did not appear within ${timeoutS.toInt()}s.") to true
+    }
+
+    private suspend fun openLink(url: String): Pair<String, Boolean> {
+        if (url.isEmpty()) return "url is required" to true
+        val uri = android.net.Uri.parse(if (!url.contains(':')) "https://$url" else url)
+        if (uri.scheme.isNullOrBlank()) return "Not a valid link: $url" to true
+        if (uri.scheme.equals("intent", true) || uri.scheme.equals("file", true) || uri.scheme.equals("content", true)) {
+            return "Only web links and app links (like https:// or weixin://) can be opened." to true
+        }
+        svc.startIntent(android.content.Intent(android.content.Intent.ACTION_VIEW, uri))?.let { return it to true }
+        delay(1500)
+        return "Opened $uri" to false
+    }
+
+    private suspend fun openSettings(page: String, pkg: String): Pair<String, Boolean> {
+        val action = SETTINGS_PAGES[page] ?: return "Unknown settings page \"$page\". Pages: ${SETTINGS_PAGES.keys.joinToString(", ")}." to true
+        val i = android.content.Intent(action)
+        when (page) {
+            "app_details" -> {
+                if (pkg.isEmpty()) return "package is required for app_details (find it with list_apps)" to true
+                i.data = android.net.Uri.parse("package:$pkg")
+            }
+            "app_notifications" -> {
+                if (pkg.isEmpty()) return "package is required for app_notifications (find it with list_apps)" to true
+                i.putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, pkg)
+            }
+        }
+        svc.startIntent(i)?.let { return "Could not open the $page settings page: $it. Open Settings with open_app and search there instead." to true }
+        delay(1200)
+        return "Opened the $page settings page" to false
+    }
+
+    private fun listApps(query: String): String {
+        val apps = svc.allApps()
+            .filter { query.isEmpty() || it.label.contains(query, true) || it.pkg.contains(query, true) }
+            .sortedWith(compareBy({ it.profile }, { it.label.lowercase() }))
+        if (apps.isEmpty()) return if (query.isEmpty()) "No apps found." else "No installed app matches \"$query\"."
+        val lines = apps.map { "${it.display} — ${it.pkg}" }.distinct()
+        val text = lines.joinToString("\n")
+        val head = "${lines.size} app(s)" + (if (query.isNotEmpty()) " matching \"$query\"" else "") +
+                ". Open one with open_app using the name as listed (e.g. \"Chrome [work]\" for the work-profile copy).\n"
+        return head + if (text.length > 6000) text.take(6000) + "\n…(truncated; pass query to narrow it down)" else text
+    }
+
+    private fun useSkill(name: String): Pair<String, Boolean> {
+        val sk = Skills.find(svc, name)
+            ?: return "No skill named \"$name\". Skills: ${Skills.enabled(svc).joinToString(", ") { it.name }}" to true
+        return "Skill \"${sk.name}\"" + (if (sk.app.isNotBlank()) " (app: ${sk.app})" else "") + ":\n" + sk.body.take(8000) to false
     }
 
     private fun global(action: Int) = if (svc.performGlobalAction(action)) "Done" to false else "Failed" to true
@@ -954,7 +1105,38 @@ class Agent(
         private const val SUMMARY_ACTIONS = 25
         private const val MAX_HISTORY_TURNS = 8
 
-        private val GATED_ACTIONS = setOf("tap", "tap_xy", "long_press", "input", "swipe")
+        private val GATED_ACTIONS = setOf("tap", "tap_xy", "long_press", "input", "swipe", "drag")
+
+        /** open_settings pages → Settings intent actions. */
+        private val SETTINGS_PAGES = linkedMapOf(
+            "settings" to android.provider.Settings.ACTION_SETTINGS,
+            "wifi" to android.provider.Settings.ACTION_WIFI_SETTINGS,
+            "bluetooth" to android.provider.Settings.ACTION_BLUETOOTH_SETTINGS,
+            "network" to android.provider.Settings.ACTION_WIRELESS_SETTINGS,
+            "mobile_data" to android.provider.Settings.ACTION_DATA_USAGE_SETTINGS,
+            "airplane" to android.provider.Settings.ACTION_AIRPLANE_MODE_SETTINGS,
+            "vpn" to android.provider.Settings.ACTION_VPN_SETTINGS,
+            "nfc" to android.provider.Settings.ACTION_NFC_SETTINGS,
+            "display" to android.provider.Settings.ACTION_DISPLAY_SETTINGS,
+            "sound" to android.provider.Settings.ACTION_SOUND_SETTINGS,
+            "notifications" to "android.settings.NOTIFICATION_SETTINGS",
+            "battery" to android.content.Intent.ACTION_POWER_USAGE_SUMMARY,
+            "storage" to android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS,
+            "apps" to android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS,
+            "app_details" to android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            "app_notifications" to android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS,
+            "default_apps" to android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS,
+            "location" to android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS,
+            "security" to android.provider.Settings.ACTION_SECURITY_SETTINGS,
+            "date" to android.provider.Settings.ACTION_DATE_SETTINGS,
+            "language" to android.provider.Settings.ACTION_LOCALE_SETTINGS,
+            "developer" to android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
+            "about" to android.provider.Settings.ACTION_DEVICE_INFO_SETTINGS,
+        )
+        val SETTINGS_PAGE_NAMES get() = SETTINGS_PAGES.keys.toList()
+
+        /** The quoted labels in an element-list line. */
+        private val QUOTED = Regex("\"([^\"]*)\"")
 
         private val SENSITIVE = Regex(
             "支付|付款|转账|提交订单|确认订单|立即购买|购买|下单|充值|提现|红包|发送|发布|删除|清空|卸载|注销|解绑|" +
@@ -1049,7 +1231,8 @@ Output only one JSON object: {"decision":"allow|deny|ask_user","reason":"one sen
         private val DIR_CN = mapOf("down" to "下", "up" to "上", "left" to "左", "right" to "右")
         private val BUTTON_CN = mapOf("back" to "返回", "home" to "回到桌面", "recents" to "打开最近任务", "notifications" to "下拉通知栏")
 
-        fun systemPrompt(provider: String, shell: Boolean, ssh: List<SshHost> = emptyList(), background: Boolean = false): String = buildString {
+        fun systemPrompt(provider: String, shell: Boolean, ssh: List<SshHost> = emptyList(), background: Boolean = false,
+                         skills: List<Skill> = emptyList()): String = buildString {
             append(BASE_PROMPT)
             append("\n\n")
             append(if (provider == Prefs.PROVIDER_ANTHROPIC) CLAUDE_NOTES else OPENAI_NOTES)
@@ -1069,6 +1252,7 @@ Output only one JSON object: {"decision":"allow|deny|ask_user","reason":"one sen
                 }
                 append(SSH_PROMPT)
             }
+            Skills.promptSection(skills)?.let { append("\n\n").append(it) }
         }
 
         private val BASE_PROMPT = """
@@ -1092,7 +1276,9 @@ Element list format: `[index] WidgetType "text" (x,y) flags`. (x,y) is the eleme
 - For a multi-step task, call update_plan first to list the subgoals, and update it when a subgoal is done or the plan changes. Put information you gather for the final answer into notes. update_plan does not change the screen: call it together with this turn's action (update_plan first, then the action), not in a turn of its own.
 - Take at most one screen-changing action per turn (tap, swipe, back, open an app, ...), then look at the result next turn. When filling several text fields on the same screen, you may call input several times in one turn.
 - Each turn, first check on the new screen whether the last step worked. If it didn't, try another way (another element, tap_xy, scroll or wait first); never repeat the same failing action more than twice.
-- To open an app, prefer open_app. Use scroll when a list isn't fully shown, and wait while a page is loading.
+- To open an app, prefer open_app (list_apps shows what is installed, including work-profile apps). To go straight to a web page or a settings page, use open_link or open_settings.
+- To find something in a long list, use scroll_to with its text instead of scrolling step by step; use scroll for just a look further down. While a page loads, use wait_for with text you expect to appear (or disappear) instead of a fixed wait.
+- To move something (home-screen icons, list items, sliders), use drag: it presses, holds and moves; swipe does not hold.
 - When ads, permission requests, update prompts or other pop-ups unrelated to the task appear, close or skip them (or pick "later"). Don't grant permissions the task doesn't need.
 - When required information is missing, or the user must act themselves (log in, verification code, face unlock, payment password), use ask_user. If the user can choose from a few candidates (which contact, which option, continue or not), give 2 to 4 short candidates in options so the user can reply with one tap.
 - This is a multi-turn conversation: the user may follow up on earlier results or ask for something new (see "Earlier conversation"). The user may attach images (screenshots, photos, ...); use their content to understand the task.
@@ -1112,7 +1298,7 @@ Element list format: `[index] WidgetType "text" (x,y) flags`. (x,y) is the eleme
 - Write one short sentence of explanation before calling tools.
 """.trimIndent()
 
-        private val CHAT_BLOCKED = setOf("tap", "tap_xy", "long_press", "input", "scroll", "swipe")
+        private val CHAT_BLOCKED = setOf("tap", "tap_xy", "long_press", "input", "scroll", "swipe", "drag", "scroll_to")
 
         private val CHAT_PROMPT = """
 ## The chat

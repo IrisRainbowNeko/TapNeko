@@ -333,6 +333,43 @@ class AgentService : AccessibilityService() {
 
     suspend fun tap(x: Int, y: Int) = stroke(x, y, x, y, 60)
 
+    /**
+     * Press and hold at (x1,y1) for [holdMs], move to (x2,y2) in [moveMs], hold there for [endHoldMs], release.
+     * Unlike [swipe] the finger stays down the whole time, which is what dragging icons and list items needs.
+     */
+    suspend fun drag(x1: Int, y1: Int, x2: Int, y2: Int, holdMs: Long, moveMs: Long, endHoldMs: Long): Boolean {
+        val sx = x1.toFloat().coerceIn(0f, screenWidth - 1f); val sy = y1.toFloat().coerceIn(0f, screenHeight - 1f)
+        val ex = x2.toFloat().coerceIn(0f, screenWidth - 1f); val ey = y2.toFloat().coerceIn(0f, screenHeight - 1f)
+        val hold = GestureDescription.StrokeDescription(Path().apply { moveTo(sx, sy) }, 0, holdMs.coerceAtLeast(1), true)
+        val move = hold.continueStroke(Path().apply { moveTo(sx, sy); lineTo(ex, ey) }, 0, moveMs.coerceAtLeast(1), true)
+        val end = move.continueStroke(Path().apply { moveTo(ex, ey) }, 0, endHoldMs.coerceAtLeast(1), false)
+        if (!background) onMainSuspend { overlay.setTouchable(false) }
+        try {
+            if (!background) delay(80)
+            if (chain(listOf(hold, move, end))) return true
+        } finally {
+            if (!background) { delay(50); onMainSuspend { overlay.setTouchable(true) } }
+        }
+        if (!background) return false
+        android.util.Log.w("TapNeko", "drag on display $bgDisplay failed, falling back to input")
+        return VirtualScreen.inputDrag(this, sx.toInt(), sy.toInt(), ex.toInt(), ey.toInt(), holdMs + moveMs)
+    }
+
+    /** Dispatches continued strokes one after another, each as soon as the previous part completes. */
+    private suspend fun chain(parts: List<GestureDescription.StrokeDescription>): Boolean = suspendCancellableCoroutine { cont ->
+        fun send(i: Int) {
+            if (i == parts.size) { if (cont.isActive) cont.resume(true); return }
+            val b = GestureDescription.Builder().addStroke(parts[i])
+            if (background) b.setDisplayId(bgDisplay)
+            val ok = dispatchGesture(b.build(), object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) = send(i + 1)
+                override fun onCancelled(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(false) }
+            }, main)
+            if (!ok && cont.isActive) cont.resume(false)
+        }
+        send(0)
+    }
+
     suspend fun longPress(x: Int, y: Int) = stroke(x, y, x, y, 800)
 
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long) =
@@ -392,44 +429,106 @@ class AgentService : AccessibilityService() {
         }
     }
 
-    /** A launcher app found by (fuzzy) name: label + package, or an error message. */
-    fun findApp(name: String): Pair<Pair<String, String>?, String?> {
-        val pm = packageManager
-        val q = name.trim().lowercase()
+    /** A launcher app. [profile] is "" for the user's own apps, otherwise "work", "clone" or "private". */
+    data class AppEntry(val label: String, val pkg: String, val component: android.content.ComponentName,
+                        val user: android.os.UserHandle, val profile: String) {
+        /** How the model sees it: "Chrome" or "Chrome [work]". */
+        val display get() = if (profile.isEmpty()) label else "$label [$profile]"
+    }
+
+    /** Launcher apps of every profile we can see (the work profile included), our own app excluded. */
+    fun allApps(): List<AppEntry> {
+        val la = getSystemService(android.content.pm.LauncherApps::class.java)
+        val me = android.os.Process.myUserHandle()
+        val profiles = runCatching { la.profiles }.getOrNull().orEmpty().ifEmpty { listOf(me) }
+        return profiles.flatMap { user ->
+            val kind = if (user == me) "" else profileKind(la, user)
+            runCatching { la.getActivityList(null, user) }.getOrNull().orEmpty().map {
+                AppEntry(it.label.toString(), it.componentName.packageName, it.componentName, user, kind)
+            }
+        }.filter { !(it.pkg == packageName && it.profile.isEmpty()) }
+    }
+
+    private fun profileKind(la: android.content.pm.LauncherApps, user: android.os.UserHandle): String {
+        if (android.os.Build.VERSION.SDK_INT >= 35) {
+            val type = runCatching { la.getLauncherUserInfo(user)?.userType }.getOrNull() ?: ""
+            when {
+                type.endsWith("CLONE") -> return "clone"
+                type.endsWith("PRIVATE") -> return "private"
+            }
+        }
+        return "work"
+    }
+
+    /** A launcher app found by (fuzzy) name, or an error message. "Chrome [work]" picks the work-profile copy. */
+    fun findApp(name: String): Pair<AppEntry?, String?> {
+        val m = PROFILE_SUFFIX.find(name.trim())
+        val wanted = m?.groupValues?.get(1)?.lowercase()?.let { PROFILE_WORDS[it] ?: it }
+        val q = (if (m != null) name.trim().removeRange(m.range) else name).trim().lowercase()
         if (q.isEmpty()) return null to "app name is empty"
-        val apps = pm.queryIntentActivities(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
-        ).map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
-            .filter { it.second != packageName }
-        val match = apps.firstOrNull { it.first.lowercase() == q }
-            ?: apps.firstOrNull { it.second.lowercase() == q }
-            ?: apps.filter { it.first.lowercase().contains(q) }.minByOrNull { it.first.length }
-            ?: apps.firstOrNull { q.contains(it.first.lowercase()) && it.first.length >= 2 }
-            ?: apps.firstOrNull { it.second.lowercase().contains(q) }
+        // The user's own copy first unless another profile was asked for.
+        val apps = allApps().filter { wanted == null || it.profile == wanted }.sortedBy { it.profile.isNotEmpty() }
+        val match = apps.firstOrNull { it.label.lowercase() == q }
+            ?: apps.firstOrNull { it.pkg.lowercase() == q }
+            ?: apps.filter { it.label.lowercase().contains(q) }.minByOrNull { it.label.length }
+            ?: apps.firstOrNull { q.contains(it.label.lowercase()) && it.label.length >= 2 }
+            ?: apps.firstOrNull { it.pkg.lowercase().contains(q) }
         if (match == null) {
-            val hint = apps.map { it.first }
+            val hint = apps.map { it.display }
                 .filter { label -> label.any { ch -> q.contains(ch.lowercaseChar()) } }
-                .take(15)
+                .distinct().take(15)
             return null to ("No app named \"$name\" was found." +
-                    if (hint.isNotEmpty()) " Similar apps: ${hint.joinToString(", ")}" else "")
+                    (if (hint.isNotEmpty()) " Similar apps: ${hint.joinToString(", ")}." else "") +
+                    " Call list_apps to see the installed apps.")
         }
         return match to null
     }
 
-    /** Starts a launcher app found by [findApp]. Returns an error message or null. */
-    suspend fun openApp(match: Pair<String, String>): String? {
-        val pm = packageManager
+    /** Starts an app found by [findApp]. Returns an error message or null. */
+    suspend fun openApp(app: AppEntry): String? {
         if (background) {
-            val comp = pm.getLaunchIntentForPackage(match.second)?.component ?: return "Cannot launch ${match.first}"
-            return VirtualScreen.launch(this, match.second, comp.flattenToShortString())
-                ?.let { "Launching ${match.first} on the background screen failed: $it" }
+            val uid = if (app.profile.isEmpty()) null else app.user.hashCode() // UserHandle.hashCode() is the user id
+            return VirtualScreen.launch(this, app.pkg, app.component.flattenToShortString(), uid)
+                ?.let { "Launching ${app.display} on the background screen failed: $it" }
         }
-        val intent = pm.getLaunchIntentForPackage(match.second) ?: return "Cannot launch ${match.first}"
+        if (app.profile.isNotEmpty()) {
+            return try {
+                getSystemService(android.content.pm.LauncherApps::class.java).startMainActivity(app.component, app.user, null, null); null
+            } catch (e: Exception) {
+                "Launching ${app.display} failed: ${e.message}"
+            }
+        }
+        val intent = packageManager.getLaunchIntentForPackage(app.pkg) ?: return "Cannot launch ${app.display}"
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         return try {
             startActivity(intent); null
         } catch (e: Exception) {
-            "Launching ${match.first} failed: ${e.message}"
+            "Launching ${app.display} failed: ${e.message}"
+        }
+    }
+
+    /**
+     * Starts [intent] (a link or a settings page) on the screen the task drives. Returns an error message or null.
+     * The background screen needs the shell: only the action, data and string extras are carried over.
+     */
+    suspend fun startIntent(intent: Intent): String? {
+        if (background) {
+            fun q(v: String) = "'" + v.replace("'", "'\\''") + "'"
+            val cmd = buildString {
+                append("am start --display ").append(bgDisplay).append(" -f 0x10000000")
+                intent.action?.let { append(" -a ").append(q(it)) }
+                intent.dataString?.let { append(" -d ").append(q(it)) }
+                intent.extras?.keySet()?.forEach { k -> intent.getStringExtra(k)?.let { append(" --es ").append(q(k)).append(' ').append(q(it)) } }
+            }
+            val out = ShizukuShell.exec(this, cmd)
+            return if (out.startsWith("exit=0") && !out.contains("Error")) null else out.substringAfter('\n').trim().take(300)
+        }
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (intent.resolveActivity(packageManager) == null) return "No app on this phone can open it"
+        return try {
+            startActivity(intent); null
+        } catch (e: Exception) {
+            "Could not open it: ${e.message}"
         }
     }
 
@@ -443,5 +542,7 @@ class AgentService : AccessibilityService() {
     companion object {
         @Volatile var instance: AgentService? = null
             private set
+        private val PROFILE_SUFFIX = Regex("\\s*[\\[(（【]\\s*(work|工作|clone|分身|双开|private|私密)\\s*[\\])）】]$", RegexOption.IGNORE_CASE)
+        private val PROFILE_WORDS = mapOf("工作" to "work", "分身" to "clone", "双开" to "clone", "私密" to "private")
     }
 }

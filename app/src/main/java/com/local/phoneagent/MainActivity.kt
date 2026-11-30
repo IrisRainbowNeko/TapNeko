@@ -404,6 +404,7 @@ private fun ChatScreen(
     var viewing by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val drafter = remember { SkillDrafter() }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_ATTACHMENTS)) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
@@ -479,7 +480,8 @@ private fun ChatScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             UserMessage(t) { viewing = it }
                             AgentMessage(t, snap, isLast = i == snap.turns.size - 1,
-                                onRetry = { send(t.text, t.images) }, onReply = { send(it, emptyList()) })
+                                onRetry = { send(t.text, t.images) }, onReply = { send(it, emptyList()) },
+                                onSaveSkill = { drafter.start(ctx, scope, cfg, t.id) })
                         }
                     }
                 }
@@ -495,6 +497,7 @@ private fun ChatScreen(
         }
     }
     viewing?.let { ImageViewer(it) { viewing = null } }
+    SkillDraftDialogs(drafter)
 }
 
 private const val MAX_ATTACHMENTS = 4
@@ -591,7 +594,7 @@ private fun UserMessage(t: TurnView, onView: (String) -> Unit) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AgentMessage(t: TurnView, snap: Snap, isLast: Boolean, onRetry: () -> Unit, onReply: (String) -> Unit) {
+private fun AgentMessage(t: TurnView, snap: Snap, isLast: Boolean, onRetry: () -> Unit, onReply: (String) -> Unit, onSaveSkill: () -> Unit) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val extra = LocalExtraColors.current
@@ -670,6 +673,11 @@ private fun AgentMessage(t: TurnView, snap: Snap, isLast: Boolean, onRetry: () -
             if (isLast && !snap.running) TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 10.dp)) {
                 Icon(Icons.Default.Refresh, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp))
                 Text("重新执行", style = MaterialTheme.typography.labelLarge)
+            }
+            // A finished task that actually used the phone can become a skill.
+            if (t.status == ChatTurn.DONE && t.events.any { it.type == "action" }) TextButton(onClick = onSaveSkill,
+                contentPadding = PaddingValues(horizontal = 10.dp)) {
+                Text("存为技能", style = MaterialTheme.typography.labelLarge)
             }
             Spacer(Modifier.weight(1f))
             if (t.endedAt > 0) Text("${t.steps} 步 · ${secs(t.endedAt - t.startedAt)}",
@@ -1191,6 +1199,8 @@ private fun SettingsScreen(shizuku: ShizukuShell.State, cfg: AgentConfig, setCfg
                 Stepper(cfg.maxSteps, 0, step = 5) { setCfg(cfg.copy(maxSteps = it)) }
             }
         }
+
+        SkillsSection()
 
         SshSection()
 

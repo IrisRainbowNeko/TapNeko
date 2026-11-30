@@ -7,7 +7,11 @@ import org.json.JSONObject
 object PhoneTools {
 
     /** Actions that may change what is on screen; later UI actions in the same turn are skipped. */
-    val SCREEN_CHANGING = setOf("tap", "tap_xy", "long_press", "scroll", "swipe", "system_button", "open_app", "shell", "show_chat", "hide_chat")
+    val SCREEN_CHANGING = setOf("tap", "tap_xy", "long_press", "scroll", "swipe", "system_button", "open_app", "shell", "show_chat", "hide_chat",
+        "drag", "scroll_to", "wait_for", "open_link", "open_settings")
+
+    /** Tools that neither change nor need a fresh look at the screen (a turn of only these reuses the last screen). */
+    val NO_SCREEN = setOf("update_plan", "use_skill", "list_apps")
 
     /** Actions that act on the UI (skipped once the screen may have changed this turn). */
     val UI_ACTIONS = SCREEN_CHANGING + setOf("input", "done")
@@ -28,7 +32,7 @@ object PhoneTools {
     private val sensitive = "sensitive" to bool("Whether this action is hard to undo: paying, transferring money, placing an order, " +
             "sending a message/email, publishing, deleting data, etc.")
 
-    fun defs(shell: Boolean, sshHosts: List<String> = emptyList(), chat: Boolean = false): List<ToolDef> = buildList {
+    fun defs(shell: Boolean, sshHosts: List<String> = emptyList(), chat: Boolean = false, skills: Boolean = false): List<ToolDef> = buildList {
         add(ToolDef("tap", "Tap the element with this index in the screen element list (the colored box with the same number on the screenshot).",
             obj("index" to int("Element index"), sensitive, required = listOf("index"))))
         add(ToolDef("tap_xy", "Tap a coordinate. Use only when the target is visible on the screenshot but missing from the element list. " +
@@ -45,13 +49,40 @@ object PhoneTools {
                 "index (optional) picks the scrollable area to scroll in.",
             obj("direction" to enum("Direction", "up", "down", "left", "right"), "index" to int("Scrollable area index (optional)"),
                 required = listOf("direction"))))
-        add(ToolDef("swipe", "Custom swipe, e.g. for sliders, dragging or edge swipes.",
+        add(ToolDef("scroll_to", "Scroll a list until an element whose text or description contains text appears, then stop " +
+                "(up to max_scrolls, and it stops at the end of the list). Use it instead of repeated scroll calls to find an item " +
+                "in a long list. The matching element is in the next element list.",
+            obj("text" to str("Text to look for (case-insensitive, part of the label is enough)"),
+                "direction" to enum("Where to look: down = further down the list (default)", "up", "down", "left", "right"),
+                "index" to int("Scrollable area index (optional; default: the largest scrollable area)"),
+                "max_scrolls" to int("Maximum scrolls, default 15"), required = listOf("text"))))
+        add(ToolDef("drag", "Press and hold, then move to another place and release: for moving home-screen icons or widgets, " +
+                "reordering list items, dragging sliders or files. Give each end as an element index or as x/y coordinates. " +
+                "It holds before moving (hold_ms) so the item gets picked up, and holds again at the end (end_hold_ms), e.g. so a " +
+                "folder opens or the page turns when an icon is held at the screen edge.",
+            obj("from_index" to int("Element to pick up"), "from_x" to int("Start X"), "from_y" to int("Start Y"),
+                "to_index" to int("Element to drop on"), "to_x" to int("End X"), "to_y" to int("End Y"),
+                "hold_ms" to int("Hold before moving, default 700 (0 for a plain slider drag)"),
+                "duration_ms" to int("Movement time, default 700"),
+                "end_hold_ms" to int("Hold at the end before releasing, default 400"), sensitive)))
+        add(ToolDef("swipe", "Custom swipe, e.g. for edge swipes or flicking. It does not hold first; to move an item, use drag.",
             obj("x1" to int("Start X"), "y1" to int("Start Y"), "x2" to int("End X"), "y2" to int("End Y"),
                 "duration_ms" to int("Duration in ms, default 400"), required = listOf("x1", "y1", "x2", "y2"))))
         add(ToolDef("system_button", "System navigation: back, home, recent apps, or pull down the notification shade.",
             obj("button" to enum("Button", "back", "home", "recents", "notifications"), required = listOf("button"))))
         add(ToolDef("open_app", "Launch an app by name. Faster than looking for its icon on the home screen.",
-            obj("app" to str("App name as shown on the phone, e.g. Settings, 微信, Chrome"), required = listOf("app"))))
+            obj("app" to str("App name as shown on the phone, e.g. Settings, 微信, Chrome. For a work-profile, clone or private " +
+                    "copy add the profile in brackets, e.g. \"Chrome [work]\" (list_apps shows them)."), required = listOf("app"))))
+        add(ToolDef("list_apps", "List the installed apps (name, profile and package name). Use it when open_app can't find an app, to " +
+                "check whether an app is installed, or to get a package name for open_settings.",
+            obj("query" to str("Only apps whose name or package contains this (optional)"))))
+        add(ToolDef("open_link", "Open a link: a web page (https://…) in the default browser, or an app link (like weixin://, " +
+                "alipays://, market://details?id=…, tel:, mailto:, geo:) in the app that handles it.",
+            obj("url" to str("The link"), required = listOf("url"))))
+        add(ToolDef("open_settings", "Open a page of the system Settings app directly. app_details and app_notifications need the " +
+                "app's package (from list_apps).",
+            obj("page" to enum("Settings page", *Agent.SETTINGS_PAGE_NAMES.toTypedArray()),
+                "package" to str("Package name, for app_details and app_notifications"), required = listOf("page"))))
         if (chat) {
             add(ToolDef("hide_chat", "Move the TapNeko chat aside and show the phone screen behind it: the app the user (or you) had " +
                     "open before. Use it when the task is about what is on the user's screen (\"this page\", \"the current app\") or to " +
@@ -61,8 +92,12 @@ object PhoneTools {
                     "the task doesn't need the screen (e.g. only ssh or shell commands). Not needed right before done. After it you " +
                     "can't see the phone UI; call open_app to use the phone again.", obj()))
         }
-        add(ToolDef("wait", "Wait for a page to load.",
+        add(ToolDef("wait", "Wait a fixed time. To wait for a page to load, prefer wait_for.",
             obj("seconds" to num("Seconds, 0.5 to 15"), required = listOf("seconds"))))
+        add(ToolDef("wait_for", "Wait until an element whose text or description contains text appears on screen (or, with gone, " +
+                "disappears), e.g. a page title after loading or a \"Loading\" spinner going away. Returns as soon as it does.",
+            obj("text" to str("Text to wait for (case-insensitive)"), "gone" to bool("Wait for it to disappear instead"),
+                "timeout" to num("Seconds, default 10, max 30"), required = listOf("text"))))
         add(ToolDef("update_plan", "Record or update the task plan and notes. Call it once at the start of a multi-step task, and update it " +
                 "when a subgoal is done or something new comes up. Notes hold information you have gathered and will report to the user. " +
                 "The plan and notes stay visible to you, even after the context is compacted. It does not change the screen, so call it " +
@@ -79,6 +114,11 @@ object PhoneTools {
                 "options" to JSONObject().put("type", "array").put("items", JSONObject().put("type", "string"))
                     .put("description", "Optional: 2 to 4 short candidate replies (a few words each), e.g. [\"Send\", \"Not now\"]"),
                 required = listOf("question"))))
+        if (skills) {
+            add(ToolDef("use_skill", "Read a skill (instructions for a kind of task on this phone, listed in the system prompt). " +
+                    "It does not change the screen, so call it together with this turn's action.",
+                obj("name" to str("Skill name, as listed"), required = listOf("name"))))
+        }
         if (shell) {
             add(ToolDef("shell", "Run a command with adb shell privileges through Shizuku; returns the exit code and output. Use it only when " +
                     "the UI can't do the job or this is clearly more reliable. Never run uiautomator or touch accessibility settings: it " +

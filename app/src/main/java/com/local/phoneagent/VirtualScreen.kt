@@ -90,7 +90,7 @@ object VirtualScreen {
     }
 
     /** Starts [component] ("pkg/.Activity") on the background screen. Returns an error message or null. */
-    suspend fun launch(ctx: Context, pkg: String, component: String): String? {
+    suspend fun launch(ctx: Context, pkg: String, component: String, userId: Int? = null): String? {
         if (!active) return "background screen is not running"
         // Bring the app's other tasks along (the caller already asked if it's visible on the user's screen):
         // a page it opens later may land in one of them, and that one would open on the user's screen.
@@ -98,7 +98,8 @@ object VirtualScreen {
         Regex("RootTask id=(\\d+)[^\\n]*displayId=0\\b").findAll(list).forEach {
             ShizukuShell.exec(ctx, "am display move-stack ${it.groupValues[1]} $displayId")
         }
-        val out = ShizukuShell.exec(ctx, "am start --display $displayId -a android.intent.action.MAIN " +
+        val user = if (userId != null) "--user $userId " else ""
+        val out = ShizukuShell.exec(ctx, "am start $user--display $displayId -a android.intent.action.MAIN " +
                 "-c android.intent.category.LAUNCHER -f 0x10200000 -n '$component'")
         if (!out.startsWith("exit=0") || out.contains("Error")) return out.substringAfter('\n').trim().take(300)
         mute(ctx, pkg)
@@ -112,6 +113,10 @@ object VirtualScreen {
     /** Gesture fallback when dispatchGesture can't reach the display. */
     suspend fun inputSwipe(ctx: Context, x1: Int, y1: Int, x2: Int, y2: Int, ms: Long): Boolean =
         active && ShizukuShell.exec(ctx, "input -d $displayId swipe $x1 $y1 $x2 $y2 $ms").startsWith("exit=0")
+
+    /** Drag fallback when dispatchGesture can't reach the display. */
+    suspend fun inputDrag(ctx: Context, x1: Int, y1: Int, x2: Int, y2: Int, ms: Long): Boolean =
+        active && ShizukuShell.exec(ctx, "input -d $displayId draganddrop $x1 $y1 $x2 $y2 $ms").startsWith("exit=0")
 
     /** Root task ids on the background screen, top first, from `am stack list`. */
     private suspend fun tasks(ctx: Context): List<Int> {

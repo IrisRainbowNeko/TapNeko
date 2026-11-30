@@ -43,6 +43,13 @@ TapNeko 通过无障碍服务读取屏幕，把界面元素和截图交给你配
 - **悬浮窗**：执行中显示进度和「停止」，任务结束后显示结果卡片（复制 / 详情）。
 - **选项回复提问**：智能体提问时（比如「发给哪个张三？」「要哪个规格？」），会给出几个候选回复，直接在悬浮窗上选一个再点「确定」就能回复（防止误触），不用回到应用打字；对话页里也会显示成可选的选项。想回复别的内容就点「自己输入」。
 - **跟随你的语言**：发给模型的提示词、工具说明和屏幕标注都是英文（模型对英文指令的理解更稳），结果卡片、提问和候选回复会用你这条消息的语言。
+- **技能**：技能是一段 Markdown 说明，教智能体怎么做某类事（比如「微信发消息」「整理桌面图标」）。智能体能看到已启用技能的名称和简介，需要时再读全文，所以技能多也不怎么占上下文。「设置 → 技能」里可以开关、编辑、新建，或从 `.md` 文件导入（文件开头可以写 `name` / `description` / `app` 三行 front matter，没有的话用文件名当名称）。自带几个内置技能，改过的内置技能可以恢复默认。任务完成后点对话里的「存为技能」，模型会把这次的做法（包括走过的弯路）总结成一个技能，你检查、修改后保存。
+- **更多操作工具**：除了点按、输入、滑动，智能体还可以：
+  - 拖动（按住、移动、松开），用来移动桌面图标、给列表排序、拖滑块；
+  - 滚动查找，一直滚到出现某段文字为止；
+  - 等待某段文字出现或消失，不用干等固定时间；
+  - 直接打开网页链接、应用链接（如 `weixin://`）或系统设置的某一页（Wi-Fi、电池、某个应用的详情页等）；
+  - 列出已安装的应用，并打开工作资料、分身或私密空间里的应用（如 `Chrome [work]`）。
 - **应用内更新**：「设置 → 更新」里可以手动检查 GitHub 上的最新版本，也可以每天第一次打开时自动检查（可关闭，可跳过某个版本）。下载后用 GitHub 公布的 SHA-256 校验，再交给系统安装器，由你确认安装。第一次更新时系统会要求允许 TapNeko「安装未知应用」。
 - **省 token 的上下文管理**：原生工具调用、Set-of-Mark 截图标注、旧截图压缩为一行摘要、长任务自动压缩上下文。
 
@@ -129,6 +136,7 @@ BUILD_TOOLS=$HOME/Android/Sdk/build-tools/36.0.0
 | `VirtualScreen.kt` | 后台虚拟屏幕（创建、画面、启动应用、移到前台） |
 | `Ssh.kt` / `SshSettings.kt` | SSH 主机的存储、连接与执行（JSch），以及设置界面 |
 | `Updater.kt` | 从 GitHub Releases 检查、下载、校验并安装新版本 |
+| `Skills.kt` / `SkillsUi.kt` / `assets/skills/` | 技能的存储、导入、提示词和「存为技能」，设置界面，以及内置技能 |
 
 ---
 
@@ -153,6 +161,13 @@ TapNeko reads the screen through an accessibility service, hands the UI elements
 - **Floating panel**: shows progress and Stop while running, and a result card (Copy / Details) when done.
 - **Pick-and-confirm replies**: when the agent asks something ("Which Alex should I send it to?", "Which size?"), it offers a few candidate replies you can pick right on the floating panel and send with 确定 (so a stray tap doesn't answer); they also show as options in the chat. Tap "自己输入" to type something else.
 - **Follows your language**: prompts, tool descriptions and screen annotations sent to the model are in English (models follow English instructions more reliably), while result cards, questions and suggested replies use the language of your message. The app UI itself is in Chinese.
+- **Skills**: a skill is a Markdown note that teaches the agent how to do one kind of thing (e.g. "send a WeChat message", "arrange home-screen icons"). The agent sees the name and description of each enabled skill and reads the full text only when it needs it, so many skills cost little context. Under Settings → 技能 you can turn skills on and off, edit them, create new ones, or import `.md` files (an optional front matter with `name` / `description` / `app`; without it the file name becomes the name). A few built-in skills ship with the app, and an edited built-in skill can be reset. After a task finishes, tap 存为技能 in the chat and the model writes up what worked (and what didn't) as a skill for you to review and save.
+- **More action tools**: besides tap, type and swipe, the agent can:
+  - drag (press, hold, move, release) to move home-screen icons, reorder lists or move sliders;
+  - scroll a list until a given text appears;
+  - wait for a text to appear or disappear instead of waiting a fixed time;
+  - open a web link, an app link (like `weixin://`) or a system settings page (Wi-Fi, battery, an app's details, …) directly;
+  - list the installed apps and open apps in a work profile, clone or private space (e.g. `Chrome [work]`).
 - **In-app updates**: Settings → 更新 checks GitHub for the latest release, by hand or automatically on the first launch each day (can be turned off, and a version can be skipped). The APK is checked against the SHA-256 GitHub publishes and handed to the system installer, which asks you to confirm. The first update asks you to allow TapNeko to install unknown apps.
 - **Token-saving context management**: native tool calling, Set-of-Mark screenshot labels, old screenshots collapsed to a one-line summary, and automatic context compaction on long tasks.
 
@@ -223,6 +238,7 @@ Then:
 | `VirtualScreen.kt` | Background virtual screen (creation, frames, launching apps, moving to the main screen) |
 | `Ssh.kt` / `SshSettings.kt` | SSH host storage, connection and execution (JSch), and the settings screen |
 | `Updater.kt` | Checks, downloads, verifies and installs new versions from GitHub Releases |
+| `Skills.kt` / `SkillsUi.kt` / `assets/skills/` | Skill storage, import, prompt section and "save as skill", the settings screen, and the built-in skills |
 
 ---
 
