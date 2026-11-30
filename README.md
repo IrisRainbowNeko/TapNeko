@@ -5,26 +5,28 @@
 <p align="center">An on-device AI agent that operates your Android phone for you.<br>
 在手机上运行的 AI 智能体：你说一句话，它替你点、滑、输入。</p>
 
----
-
-TapNeko 通过无障碍服务读取屏幕，把界面元素和截图交给你配置的大模型，再按模型的决定点击、滑动、输入，直到任务完成。整个智能体循环都跑在手机上，不需要电脑或 ADB。
-
-## 截图
+<p align="center"><a href="#中文">中文</a> · <a href="#english">English</a></p>
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/chat.png" width="240"><br><sub>对话页</sub></td>
-    <td align="center"><img src="docs/screenshots/agent-view.png" width="240"><br><sub>Agent View：每一步的思考和操作</sub></td>
-    <td align="center"><img src="docs/screenshots/running.png" width="240"><br><sub>执行中的悬浮窗</sub></td>
+    <td align="center"><img src="docs/screenshots/chat.png" width="240"><br><sub>对话页 · Chat</sub></td>
+    <td align="center"><img src="docs/screenshots/agent-view.png" width="240"><br><sub>Agent View：每一步的思考和操作 · Each step's reasoning and actions</sub></td>
+    <td align="center"><img src="docs/screenshots/running.png" width="240"><br><sub>执行中的悬浮窗 · Floating panel while running</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/screenshots/result-card.png" width="240"><br><sub>任务完成后的结果卡片</sub></td>
-    <td align="center"><img src="docs/screenshots/model-effort.png" width="240"><br><sub>每个会话的模型和思考强度</sub></td>
-    <td align="center"><img src="docs/screenshots/approval-modes.png" width="240"><br><sub>审批模式</sub></td>
+    <td align="center"><img src="docs/screenshots/result-card.png" width="240"><br><sub>结果卡片 · Result card</sub></td>
+    <td align="center"><img src="docs/screenshots/model-effort.png" width="240"><br><sub>每个会话的模型和思考强度 · Per-chat model and effort</sub></td>
+    <td align="center"><img src="docs/screenshots/approval-modes.png" width="240"><br><sub>审批模式 · Approval modes</sub></td>
   </tr>
 </table>
 
-## 功能
+---
+
+## 中文
+
+TapNeko 通过无障碍服务读取屏幕，把界面元素和截图交给你配置的大模型，再按模型的决定点击、滑动、输入，直到任务完成。整个智能体循环都跑在手机上，不需要电脑或 ADB。
+
+### 功能
 
 - **对话式任务**：ChatGPT 风格的会话界面，支持多轮追问（后续消息会带上之前的对话和操作记录）、附带图片、查看历史会话。
 - **Agent View**：每一步的思考、操作、审批和提问都以时间线形式实时展示，可展开查看细节。
@@ -39,20 +41,21 @@ TapNeko 通过无障碍服务读取屏幕，把界面元素和截图交给你配
 - **SSH 远程电脑**：在「设置 → SSH 主机」里添加电脑（密码、导入的私钥，或应用自己生成的 Ed25519 密钥），智能体就能登录上去执行命令，比如「看看台式机硬盘还剩多少」「在服务器上看看 nginx 日志」。智能体只能连接你添加的主机；只读查询直接执行，其余命令按审批模式处理，读取密钥等凭据文件也要审批。首次连接时记住主机指纹，之后指纹变化会拒绝连接。可以给每台电脑写备注（用途、项目目录），会告诉智能体。主机可以分组（可折叠、带颜色），可以设置 SOCKS5 代理（比如手机上 Clash 的混合端口），也可以从 JSON 文件批量导入（见下方格式）。
 - **悬浮窗**：执行中显示进度和「停止」，任务结束后显示结果卡片（复制 / 详情）。
 - **一键回复提问**：智能体提问时（比如「发给哪个张三？」「要哪个规格？」），会给出几个候选回复，直接在悬浮窗上点按钮就能回复，不用回到应用打字；对话页里也会显示成可点的选项。想回复别的内容就点「自己输入」。
+- **跟随你的语言**：发给模型的提示词、工具说明和屏幕标注都是英文（模型对英文指令的理解更稳），结果卡片、提问和候选回复会用你这条消息的语言。
 - **省 token 的上下文管理**：原生工具调用、Set-of-Mark 截图标注、旧截图压缩为一行摘要、长任务自动压缩上下文。
 
-## 要求
+### 要求
 
 - Android 11（API 30）及以上
 - 一个大模型 API（Anthropic、DeepSeek、OpenAI Responses 或任何 OpenAI 兼容服务）和 API Key
 - 可选：[Shizuku](https://shizuku.rikka.app/)，用于 shell 能力
 - 可选：开着 SSH 服务的电脑。Android 17 及以上连接局域网里的电脑需要允许「本地网络」权限（添加主机时会请求）
 
-## 隐私提示
+### 隐私提示
 
 开启无障碍服务后，当前屏幕上的内容（包括聊天记录和个人信息）以及截图会被发送到你在设置中配置的模型服务。请只使用你信任的服务，并留意敏感页面。API Key 只保存在本机的应用数据里；SSH 主机（含密码和私钥）用 Android Keystore 里的密钥加密后保存在本机。通过 SSH 执行的命令及其输出也会发送给模型服务。
 
-## 使用
+### 使用
 
 1. 安装 APK，打开 TapNeko，在「设置」里填写接口类型、Base URL、API Key 和模型。
 2. 按提示在系统设置里开启 TapNeko 无障碍服务（悬浮窗由无障碍服务绘制，不需要额外权限）。
@@ -83,7 +86,7 @@ TapNeko 通过无障碍服务读取屏幕，把界面元素和截图交给你配
 - `proxy` 可选，SOCKS5 代理；`color` 是 0–7 的颜色编号
 - 文件里有私钥和密码，导入后记得删掉
 
-## 构建
+### 构建
 
 需要 JDK 17+ 和 Android SDK（compileSdk 37）。
 
@@ -109,7 +112,7 @@ BUILD_TOOLS=$HOME/Android/Sdk/build-tools/36.0.0
 ./build.sh :app:assembleRelease && ./sign.sh   # 输出 TapNeko.apk
 ```
 
-## 项目结构
+### 项目结构
 
 | 文件 | 作用 |
 | --- | --- |
@@ -123,7 +126,99 @@ BUILD_TOOLS=$HOME/Android/Sdk/build-tools/36.0.0
 | `ShellService.kt` / `ShizukuShell.kt` | Shizuku shell 服务 |
 | `Ssh.kt` / `SshSettings.kt` | SSH 主机的存储、连接与执行（JSch），以及设置界面 |
 
-## License
+---
+
+## English
+
+TapNeko reads the screen through an accessibility service, hands the UI elements and a screenshot to the model you configure, and taps, swipes and types as the model decides until the task is done. The whole agent loop runs on the phone; no computer or ADB is needed.
+
+### Features
+
+- **Chat-style tasks**: a ChatGPT-like conversation UI with follow-ups (later messages carry the earlier conversation and actions), image attachments and chat history.
+- **Agent View**: each step's reasoning, actions, approvals and questions are shown live as a timeline you can expand.
+- **Approval modes** (inspired by Codex):
+  - Ask every time: sensitive actions (paying, sending, deleting, …) and shell commands wait for you to tap "Allow" on the floating panel.
+  - Approve for me: a low-effort reviewer model allows, denies or hands it to you; anything involving payment always asks you.
+  - Full access: never asks (after a risk warning).
+- **Per-chat model and reasoning effort**: switch them from the pill next to the input box; defaults follow settings.
+- **Several model APIs**: Claude (Anthropic Messages), DeepSeek, OpenAI Responses and OpenAI-compatible Chat Completions, with model lists fetched from the API. Each API keeps its own URL, key and model, so switching back and forth doesn't lose them.
+- **DeepSeek**: pick "DeepSeek" and enter an API key. The default model `deepseek-flash` can see screenshots; `deepseek-v4-pro` is text-only, so only the element list is sent. Effort levels match what DeepSeek supports: default / no thinking / low / high / max.
+- **Shizuku shell (optional)**: with Shizuku authorized and the switch on, the agent can run commands as the shell user. Read-only commands run directly, others follow the approval mode, and dangerous ones always ask.
+- **SSH to your computers**: add computers under Settings → SSH hosts (password, an imported private key, or an Ed25519 key the app generates) and the agent can log in and run commands, e.g. "how much disk space is left on my desktop" or "check the nginx logs on the server". It can only reach hosts you added; read-only queries run directly, other commands follow the approval mode, and reading key or credential files needs approval too. The host key is remembered on first connect and a changed key is refused. Notes per host (purpose, project directory) are passed to the agent. Hosts can be grouped (collapsible, color-coded), use a SOCKS5 proxy (e.g. a proxy app's mixed port on the phone), or be imported from a JSON file (format below).
+- **Floating panel**: shows progress and Stop while running, and a result card (Copy / Details) when done.
+- **One-tap replies**: when the agent asks something ("Which Alex should I send it to?", "Which size?"), it offers a few candidate replies you can tap right on the floating panel; they also show as options in the chat. Tap "自己输入" to type something else.
+- **Follows your language**: prompts, tool descriptions and screen annotations sent to the model are in English (models follow English instructions more reliably), while result cards, questions and suggested replies use the language of your message. The app UI itself is in Chinese.
+- **Token-saving context management**: native tool calling, Set-of-Mark screenshot labels, old screenshots collapsed to a one-line summary, and automatic context compaction on long tasks.
+
+### Requirements
+
+- Android 11 (API 30) or later
+- An LLM API (Anthropic, DeepSeek, OpenAI Responses or any OpenAI-compatible service) and an API key
+- Optional: [Shizuku](https://shizuku.rikka.app/) for shell access
+- Optional: a computer running an SSH server. On Android 17 and later, reaching computers on the local network needs the "local network" permission (requested when you add a host)
+
+### Privacy
+
+With the accessibility service on, what is on the screen (including chats and personal information) and screenshots are sent to the model service you configure. Only use services you trust, and be careful on sensitive pages. API keys stay in the app's data on the phone; SSH hosts (including passwords and private keys) are stored on the phone encrypted with a key in the Android Keystore. Commands run over SSH and their output are also sent to the model service.
+
+### Usage
+
+1. Install the APK, open TapNeko, and fill in the API type, base URL, API key and model under 设置 (Settings).
+2. Turn on the TapNeko accessibility service in system settings when prompted (the floating panel is drawn by the accessibility service, so no extra permission is needed).
+3. Back in the chat, type a task (e.g. "Open Settings and tell me the Android version and security patch date") and send it.
+
+#### Importing SSH hosts
+
+Settings → SSH hosts → 从文件导入 (Import from file) reads a JSON file like the example under [批量导入 SSH 主机](#批量导入-ssh-主机) (field names are the same in any language). Hosts are merged by name: a host with the same name is replaced, others are added.
+
+- `auth`: `key` (with `privateKey` and optional `passphrase`), `password` (with `password`) or `appKey` (the app's own key)
+- `hostKey` is optional, in `known_hosts` "type base64" form; if missing, the key is remembered on first connect
+- `proxy` is an optional SOCKS5 proxy; `color` is a color number from 0 to 7
+- The file contains private keys and passwords: delete it after importing
+
+### Building
+
+Requires JDK 17+ and the Android SDK (compileSdk 37).
+
+```bash
+./gradlew :app:assembleDebug
+```
+
+Release builds are shrunk with R8. The `sign.sh` and `build.sh` scripts read `local.build.env` in the project root (not committed), where you can set:
+
+```bash
+JAVA_HOME=/path/to/jdk
+ANDROID_HOME=$HOME/Android/Sdk
+GRADLE_PROXY=127.0.0.1:7890        # optional proxy for Gradle downloads
+KEYSTORE=$HOME/keys/release.jks
+KEY_ALIAS=release
+KEY_PASS_FILE=$HOME/keys/release.pass
+BUILD_TOOLS=$HOME/Android/Sdk/build-tools/36.0.0
+```
+
+Then:
+
+```bash
+./build.sh :app:assembleRelease && ./sign.sh   # produces TapNeko.apk
+```
+
+### Project layout
+
+| File | Purpose |
+| --- | --- |
+| `AgentService.kt` | Accessibility service: reads the screen, takes screenshots, performs gestures and input |
+| `ScreenReader.kt` | Turns the window tree into a numbered element list |
+| `Agent.kt` | Agent loop, approvals, context compaction |
+| `Sessions.kt` / `Tools.kt` / `Llm.kt` | Per-API sessions, tool definitions and HTTP clients |
+| `Conversations.kt` | Storage for chats and messages |
+| `MainActivity.kt` / `Theme.kt` | Jetpack Compose UI |
+| `Overlay.kt` | Floating panel (progress, confirmation, result card) |
+| `ShellService.kt` / `ShizukuShell.kt` | Shizuku shell service |
+| `Ssh.kt` / `SshSettings.kt` | SSH host storage, connection and execution (JSch), and the settings screen |
+
+---
+
+## License / 许可
 
 Copyright 2026 IrisRainbowNeko
 

@@ -49,7 +49,7 @@ interface AgentSession {
 }
 
 private const val IMAGE_CHARS = 6000
-const val ATTACHMENT_LABEL = "【用户附的图片】以下是用户随消息附上的图片（不是当前屏幕）："
+const val ATTACHMENT_LABEL = "[Images attached by the user] The following images were attached to the user's message (they are not the current screen):"
 const val KEEP_FULL_OBSERVATIONS = 2
 
 /**
@@ -97,7 +97,7 @@ private fun parseArgs(id: String, name: String, raw: Any?): ToolCall = when (raw
     is String -> try {
         ToolCall(id, name, if (raw.isBlank()) JSONObject() else JSONObject(raw))
     } catch (e: Exception) {
-        ToolCall(id, name, JSONObject(), "参数不是合法 JSON：${raw.take(200)}")
+        ToolCall(id, name, JSONObject(), "Arguments are not valid JSON: ${raw.take(200)}")
     }
     else -> ToolCall(id, name, JSONObject())
 }
@@ -171,7 +171,7 @@ class AnthropicSession(
         }
         var assistantContent = resp.optJSONArray("content") ?: JSONArray()
         if (assistantContent.length() == 0) {
-            assistantContent = JSONArray().put(JSONObject().put("type", "text").put("text", "（无输出）"))
+            assistantContent = JSONArray().put(JSONObject().put("type", "text").put("text", "(no output)"))
         }
 
         messages.put(user)
@@ -187,7 +187,7 @@ class AnthropicSession(
                 "text" -> text.append(b.optString("text"))
                 "tool_use" -> {
                     val call = parseArgs(b.optString("id"), b.optString("name"), b.opt("input"))
-                    calls += if (stopReason == "max_tokens") call.copy(error = "输出在这个调用中途被截断，未执行") else call
+                    calls += if (stopReason == "max_tokens") call.copy(error = "Output was cut off in the middle of this call; not run") else call
                 }
             }
         }
@@ -251,7 +251,7 @@ class ResponsesSession(
         val pending = mutableListOf<JSONObject>()
         for (r in results) {
             pending += JSONObject().put("type", "function_call_output").put("call_id", r.callId)
-                .put("output", if (r.isError) "错误：${r.output}" else r.output)
+                .put("output", if (r.isError) "Error: ${r.output}" else r.output)
         }
         val content = JSONArray().put(JSONObject().put("type", "input_text").put("text", observation))
         if (imageJpegBase64 != null) {
@@ -327,7 +327,7 @@ class ResponsesSession(
         }
         if (resp.optString("status") == "incomplete") {
             val reason = resp.optJSONObject("incomplete_details")?.optString("reason") ?: ""
-            return ModelTurn(text.toString().trim(), calls.map { it.copy(error = "输出不完整（$reason），未执行") }, usage)
+            return ModelTurn(text.toString().trim(), calls.map { it.copy(error = "Output incomplete ($reason); not run") }, usage)
         }
         return ModelTurn(text.toString().trim(), calls, usage)
     }
@@ -361,7 +361,7 @@ class ChatSession(
         val pending = mutableListOf<JSONObject>()
         for (r in results) {
             pending += JSONObject().put("role", "tool").put("tool_call_id", r.callId)
-                .put("content", if (r.isError) "错误：${r.output}" else r.output)
+                .put("content", if (r.isError) "Error: ${r.output}" else r.output)
         }
         val userContent: Any = if (imageJpegBase64 != null) {
             JSONArray()
@@ -415,7 +415,7 @@ class ChatSession(
                 val tc = toolCalls.optJSONObject(i) ?: continue
                 val fn = tc.optJSONObject("function") ?: continue
                 val call = parseArgs(tc.optString("id"), fn.optString("name"), fn.opt("arguments"))
-                calls += if (choice.optString("finish_reason") == "length") call.copy(error = "输出被截断，未执行") else call
+                calls += if (choice.optString("finish_reason") == "length") call.copy(error = "Output was cut off; not run") else call
             }
         }
         val usage = resp.optJSONObject("usage")?.let { u ->

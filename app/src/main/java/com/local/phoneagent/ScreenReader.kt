@@ -29,7 +29,7 @@ data class ScreenState(
 
 /**
  * Turns the accessibility windows into a compact, numbered listing:
- *   [3] Button "发送" (512,1180) 可长按
+ *   [3] Button "发送" (512,1180) focused
  *       · "张三：明天见"
  * Interactive nodes get a number; plain text that sits under no interactive node also
  * gets a number (tapping its centre usually works). Coordinates are in model space.
@@ -76,16 +76,16 @@ class ScreenReader(private val service: AccessibilityService) {
                 topPackage = pkg
             }
             val title = w?.title?.toString()?.takeIf { it.isNotBlank() }
-            sb.append("== 窗口: ").append(title ?: appLabel(pkg)).append(" (").append(pkg).append(")")
-            if (w?.isActive == true) sb.append(" [当前]")
+            sb.append("== Window: ").append(title ?: appLabel(pkg)).append(" (").append(pkg).append(")")
+            if (w?.isActive == true) sb.append(" [active]")
             sb.append(" ==\n")
             walk(root, 0, false, false, screen, scale, sb, elements, counter)
         }
         if (topPackage.isEmpty()) topPackage = roots.firstOrNull()?.second?.packageName?.toString() ?: ""
 
         var text = sb.toString()
-        if (text.length > MAX_CHARS) text = text.take(MAX_CHARS) + "\n…（界面内容过多，已截断）"
-        if (elements.isEmpty()) text += "\n（没有读取到任何可操作元素，可能是游戏/视频/自绘界面，请参考截图并使用 tap_xy）"
+        if (text.length > MAX_CHARS) text = text.take(MAX_CHARS) + "\n…(too much on screen, truncated)"
+        if (elements.isEmpty()) text += "\n(No interactive elements could be read; this may be a game, video or custom-drawn UI. Use the screenshot and tap_xy.)"
 
         return ScreenState(
             packageName = topPackage,
@@ -158,14 +158,14 @@ class ScreenReader(private val service: AccessibilityService) {
 
     private fun flagsOf(n: AccessibilityNodeInfo, interactive: Boolean): String {
         val f = mutableListOf<String>()
-        if (n.isEditable) f += "输入框"
-        if (n.isPassword) f += "密码"
-        if (n.isScrollable) f += "可滚动"
-        if (n.isCheckable) f += if (n.isChecked) "已勾选" else "未勾选"
-        if (n.isSelected) f += "已选中"
-        if (n.isFocused) f += "有焦点"
-        if (n.isLongClickable && !n.isClickable) f += "仅长按"
-        if (!interactive) f += "文字"
+        if (n.isEditable) f += "editable"
+        if (n.isPassword) f += "password"
+        if (n.isScrollable) f += "scrollable"
+        if (n.isCheckable) f += if (n.isChecked) "checked" else "unchecked"
+        if (n.isSelected) f += "selected"
+        if (n.isFocused) f += "focused"
+        if (n.isLongClickable && !n.isClickable) f += "long-press-only"
+        if (!interactive) f += "text"
         return f.joinToString(" ")
     }
 
@@ -173,7 +173,7 @@ class ScreenReader(private val service: AccessibilityService) {
         val parts = mutableListOf<String>()
         n.text?.toString()?.let { if (it.isNotBlank()) parts += it }
         n.contentDescription?.toString()?.let { if (it.isNotBlank() && it !in parts) parts += it }
-        if (parts.isEmpty()) n.hintText?.toString()?.let { if (it.isNotBlank()) parts += "提示:$it" }
+        if (parts.isEmpty()) n.hintText?.toString()?.let { if (it.isNotBlank()) parts += "hint: $it" }
         n.stateDescription?.toString()?.let { if (it.isNotBlank()) parts += it }
         return clean(parts.joinToString(" | "))
     }

@@ -64,17 +64,17 @@ object ShizukuShell {
     /** Runs a shell command with adb privileges. Returns the output, or an error message. */
     suspend fun exec(ctx: Context, command: String, timeoutMs: Long = 20_000): String {
         when (state()) {
-            State.NOT_RUNNING -> return "Shizuku 没有运行"
-            State.NO_PERMISSION -> return "没有 Shizuku 权限"
+            State.NOT_RUNNING -> return "Shizuku is not running"
+            State.NO_PERMISSION -> return "no Shizuku permission"
             State.READY -> {}
         }
-        val s = bind(ctx) ?: return "无法连接 Shizuku 服务"
+        val s = bind(ctx) ?: return "cannot connect to the Shizuku service"
         return withContext(Dispatchers.IO) {
             try {
                 s.exec(command, timeoutMs)
             } catch (e: Exception) {
                 service = null
-                "执行失败: ${e.message}"
+                "failed to run: ${e.message}"
             }
         }
     }

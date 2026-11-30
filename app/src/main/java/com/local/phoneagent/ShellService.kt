@@ -39,10 +39,10 @@ class ShellService : IShellService.Stub {
             if (!finished) p.destroyForcibly()
             reader.join(1000)
             val code = if (finished) p.exitValue() else -1
-            val tail = if (!finished) "\n（超时，已终止）" else if (out.length >= MAX_OUTPUT) "\n…（输出过长，已截断）" else ""
+            val tail = if (!finished) "\n(timed out, killed)" else if (out.length >= MAX_OUTPUT) "\n…(output too long, truncated)" else ""
             "exit=$code\n$out$tail"
         } catch (e: Exception) {
-            "exit=-1\n执行失败: ${e.message}"
+            "exit=-1\nfailed to run: ${e.message}"
         }
     }
 

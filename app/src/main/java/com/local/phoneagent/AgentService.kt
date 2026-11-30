@@ -160,7 +160,7 @@ class AgentService : AccessibilityService() {
                 if (r is Shot.Failed && r.reason == "too_fast") { delay(700); continue }
                 return r
             }
-            return Shot.Failed("截图过于频繁")
+            return Shot.Failed("screenshots taken too often")
         } finally {
             onMainSuspend { overlay.setVisible(true) }
         }
@@ -172,7 +172,7 @@ class AgentService : AccessibilityService() {
                 val out = try {
                     val hw = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
                     result.hardwareBuffer.close()
-                    if (hw == null) Shot.Failed("无法读取截图") else {
+                    if (hw == null) Shot.Failed("could not read the screenshot") else {
                         val sw = hw.copy(Bitmap.Config.ARGB_8888, false)
                         hw.recycle()
                         val s = modelScale
@@ -190,7 +190,7 @@ class AgentService : AccessibilityService() {
                         Shot.Ok(Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP))
                     }
                 } catch (e: Exception) {
-                    Shot.Failed("截图处理失败: ${e.message}")
+                    Shot.Failed("screenshot processing failed: ${e.message}")
                 }
                 if (cont.isActive) cont.resume(out)
             }
@@ -198,8 +198,8 @@ class AgentService : AccessibilityService() {
             override fun onFailure(errorCode: Int) {
                 val reason = when (errorCode) {
                     ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> "too_fast"
-                    ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> "当前是禁止截图的安全页面（如支付/密码页）"
-                    else -> "截图失败(错误码 $errorCode)"
+                    ERROR_TAKE_SCREENSHOT_SECURE_WINDOW -> "this is a secure page that blocks screenshots (e.g. payment/password)"
+                    else -> "screenshot failed (error code $errorCode)"
                 }
                 if (cont.isActive) cont.resume(Shot.Failed(reason))
             }
@@ -278,7 +278,7 @@ class AgentService : AccessibilityService() {
     fun openApp(name: String): String? {
         val pm = packageManager
         val q = name.trim().lowercase()
-        if (q.isEmpty()) return "应用名为空"
+        if (q.isEmpty()) return "app name is empty"
         val apps = pm.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
         ).map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
@@ -292,15 +292,15 @@ class AgentService : AccessibilityService() {
             val hint = apps.map { it.first }
                 .filter { label -> label.any { ch -> q.contains(ch.lowercaseChar()) } }
                 .take(15)
-            return "没有找到名为「$name」的应用。" +
-                    if (hint.isNotEmpty()) "相近的应用：${hint.joinToString("、")}" else ""
+            return "No app named \"$name\" was found." +
+                    if (hint.isNotEmpty()) " Similar apps: ${hint.joinToString(", ")}" else ""
         }
-        val intent = pm.getLaunchIntentForPackage(match.second) ?: return "无法启动 ${match.first}"
+        val intent = pm.getLaunchIntentForPackage(match.second) ?: return "Cannot launch ${match.first}"
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         return try {
             startActivity(intent); null
         } catch (e: Exception) {
-            "启动 ${match.first} 失败: ${e.message}"
+            "Launching ${match.first} failed: ${e.message}"
         }
     }
 
