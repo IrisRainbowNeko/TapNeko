@@ -620,20 +620,28 @@ private fun AgentMessage(t: TurnView, snap: Snap, isLast: Boolean, onRetry: () -
                     Text("它在问你", style = MaterialTheme.typography.labelLarge, color = cs.onTertiaryContainer)
                     Spacer(Modifier.height(4.dp))
                     Text(snap.question, style = MaterialTheme.typography.bodyLarge, color = cs.onTertiaryContainer)
+                    // Tapping an option only selects it; 确定 sends it, so a stray tap doesn't answer.
+                    var picked by remember(snap.question, snap.questionOptions) { mutableStateOf<String?>(null) }
                     if (snap.questionOptions.isNotEmpty()) {
                         Spacer(Modifier.height(10.dp))
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             snap.questionOptions.forEach { opt ->
-                                Surface(onClick = { onReply(opt) }, shape = CircleShape, color = cs.surface,
-                                    border = BorderStroke(1.dp, cs.tertiary.copy(alpha = 0.5f))) {
-                                    Text(opt, Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                        style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
+                                val sel = opt == picked
+                                Surface(onClick = { picked = opt }, shape = CircleShape, color = if (sel) cs.tertiary else cs.surface,
+                                    border = BorderStroke(if (sel) 2.dp else 1.dp, cs.tertiary.copy(alpha = if (sel) 1f else 0.5f))) {
+                                    Text((if (sel) "✓ " else "") + opt, Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        style = MaterialTheme.typography.labelLarge, color = if (sel) cs.onTertiary else cs.onSurface)
                                 }
                             }
                         }
+                        picked?.let { opt ->
+                            Spacer(Modifier.height(10.dp))
+                            androidx.compose.material3.Button(onClick = { picked = null; onReply(opt) }, modifier = Modifier.fillMaxWidth()) { Text("确定：$opt", maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
+                        }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(if (snap.questionOptions.isEmpty()) "在下方输入框里回复" else "点一个选项，或在下方输入框里回复",
+                    Text(if (snap.questionOptions.isEmpty()) "在下方输入框里回复" else "选一个选项再点确定，或在下方输入框里回复",
                         style = MaterialTheme.typography.bodySmall, color = cs.onTertiaryContainer.copy(alpha = 0.7f))
                 }
             }

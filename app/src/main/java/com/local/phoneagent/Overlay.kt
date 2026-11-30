@@ -326,42 +326,57 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
         setTitle("智能体在问你", AMBER)
         statusView.text = question
         optionsBox.removeAllViews()
+        // Tapping an option only selects it; 确定 sends it. One stray tap shouldn't answer for the user.
+        var picked: String? = null
+        fun buttons() = showButtons(buildList {
+            add(Triple("停止", Pill.DANGER) { onStop() })
+            add(if (options.isEmpty()) Triple("去回复", Pill.PRIMARY, onReply) else Triple("自己输入", Pill.NEUTRAL, onReply))
+            picked?.let { opt ->
+                add(Triple("确定", Pill.PRIMARY) {
+                    clearOptions()
+                    statusView.text = "已回复：$opt"
+                    showButtons(listOf(Triple("停止", Pill.DANGER) { onStop() }))
+                    panelNeeded(false)
+                    onPick(opt)
+                })
+            }
+        })
         options.forEachIndexed { i, opt ->
             optionsBox.addView(optionButton(opt) {
-                clearOptions()
-                statusView.text = "已回复：$opt"
-                showButtons(listOf(Triple("停止", Pill.DANGER) { onStop() }))
-                panelNeeded(false)
-                onPick(opt)
+                picked = opt
+                for (j in 0 until optionsBox.childCount) styleOption(optionsBox.getChildAt(j) as TextView, j == i)
+                buttons()
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
                     .apply { if (i > 0) topMargin = dp(6) }
             })
         }
         optionsBox.visibility = if (options.isEmpty()) View.GONE else View.VISIBLE
-        showButtons(listOf(
-            Triple("停止", Pill.DANGER) { onStop() },
-            if (options.isEmpty()) Triple("去回复", Pill.PRIMARY, onReply) else Triple("自己输入", Pill.NEUTRAL, onReply),
-        ))
+        buttons()
     }
 
     private fun optionButton(label: String, action: () -> Unit) = TextView(service).apply {
         text = label
         textSize = 15f
         typeface = medium
-        setTextColor(TEXT)
         maxLines = 2
         ellipsize = android.text.TextUtils.TruncateAt.END
         gravity = Gravity.CENTER
         setPadding(dp(14), dp(10), dp(14), dp(10))
-        val shape = GradientDrawable().apply {
-            cornerRadius = dpf(14)
-            setColor(Color.argb(255, 48, 43, 74))
-            setStroke(dp(1), Color.argb(140, 185, 174, 255))
-        }
-        background = RippleDrawable(ColorStateList.valueOf(Color.argb(70, 185, 174, 255)), shape, null)
+        styleOption(this, false)
         isClickable = true
         setOnClickListener { action() }
+    }
+
+    private fun styleOption(v: TextView, selected: Boolean) {
+        val shape = GradientDrawable().apply {
+            cornerRadius = dpf(14)
+            setColor(if (selected) Color.argb(255, 88, 78, 150) else Color.argb(255, 48, 43, 74))
+            setStroke(dp(if (selected) 2 else 1), if (selected) LAVENDER else Color.argb(140, 185, 174, 255))
+        }
+        v.background = RippleDrawable(ColorStateList.valueOf(Color.argb(70, 185, 174, 255)), shape, null)
+        v.setTextColor(if (selected) Color.WHITE else TEXT)
+        v.text = (if (selected) "✓ " else "") + v.text.toString().removePrefix("✓ ")
     }
 
     private fun clearOptions() {
