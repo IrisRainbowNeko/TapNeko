@@ -46,10 +46,13 @@ object Skills {
     private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private fun disabled(ctx: Context): Set<String> = prefs(ctx).getStringSet("disabled", emptySet()).orEmpty()
 
-    private fun builtins(ctx: Context): Map<String, String> =
-        runCatching { ctx.assets.list(ASSETS).orEmpty() }.getOrDefault(emptyArray())
+    /** Built-in skills in the UI language (assets/skills = English, assets/skills-zh = Chinese; same file names). */
+    private fun builtins(ctx: Context): Map<String, String> {
+        val dir = if (ctx.resources.configuration.locales[0].language == "zh") "$ASSETS-zh" else ASSETS
+        return runCatching { ctx.assets.list(dir).orEmpty() }.getOrDefault(emptyArray())
             .filter { it.endsWith(".md") }
-            .associate { f -> f.removeSuffix(".md") to ctx.assets.open("$ASSETS/$f").bufferedReader().use { it.readText() } }
+            .associate { f -> f.removeSuffix(".md") to ctx.assets.open("$dir/$f").bufferedReader().use { it.readText() } }
+    }
 
     /** Every skill, built-ins first (in file order), then the user's own by name. */
     fun all(ctx: Context): List<Skill> {
@@ -101,7 +104,7 @@ object Skills {
 
     /** Imports a Markdown file; without front matter the file name is the skill's name. */
     fun import(ctx: Context, text: String, fileName: String): Skill? {
-        val base = fileName.substringAfterLast('/').removeSuffix(".md").removeSuffix(".txt").ifBlank { "技能" }
+        val base = fileName.substringAfterLast('/').removeSuffix(".md").removeSuffix(".txt").ifBlank { ctx.getString(R.string.ag_skill_default_name) }
         val s = parse(text, "") ?: return null
         val name = s.name.ifBlank { base }
         val desc = s.description.ifBlank { s.body.lineSequence().map { it.trim().trimStart('#', '-', '*', ' ') }.firstOrNull { it.isNotEmpty() }?.take(80) ?: "" }
@@ -202,8 +205,8 @@ Generalize: replace task-specific values (names, message text, numbers) with pla
         }
         val raw = client.complete(WRITER_PROMPT, log, null).trim()
             .removePrefix("```markdown").removePrefix("```md").removePrefix("```").removeSuffix("```").trim()
-        val s = parse(raw, "") ?: throw LlmException("模型没有写出技能内容")
-        if (s.body.isBlank()) throw LlmException("模型没有写出技能内容")
+        val s = parse(raw, "") ?: throw LlmException(Res.str(R.string.ag_skill_writer_empty))
+        if (s.body.isBlank()) throw LlmException(Res.str(R.string.ag_skill_writer_empty))
         return s.copy(name = s.name.ifBlank { turns.last().text.take(20) })
     }
 }

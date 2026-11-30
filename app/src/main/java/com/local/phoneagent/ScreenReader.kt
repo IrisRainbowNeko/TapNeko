@@ -207,7 +207,7 @@ class ScreenReader(private val service: AccessibilityService) {
 
     private val labelCache = HashMap<String, String>()
     fun appLabel(pkg: String): String {
-        if (pkg.isEmpty()) return "未知"
+        if (pkg.isEmpty()) return service.getString(R.string.ag_app_unknown)
         return labelCache.getOrPut(pkg) {
             try {
                 val pm = service.packageManager

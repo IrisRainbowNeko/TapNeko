@@ -56,7 +56,7 @@ class AgentService : AccessibilityService() {
         super.onServiceConnected()
         android.util.Log.i("TapNeko", "service connected")
         instance = this
-        overlay = Overlay(this) { stopTask("用户点击了停止") }
+        overlay = Overlay(this) { stopTask(getString(R.string.ag_stop_user_tapped)) }
         AgentBus.notifyChanged()
     }
 
@@ -79,7 +79,7 @@ class AgentService : AccessibilityService() {
     override fun onDestroy() {
         android.util.Log.i("TapNeko", "service destroy")
         runCatching { overlay.hideResult(); overlay.hidePreview() }
-        stopTask("辅助功能服务已关闭")
+        stopTask(getString(R.string.ag_stop_a11y_off), stopped = false)
         val ctx = applicationContext
         @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
         kotlinx.coroutines.GlobalScope.launch { runCatching { VirtualScreen.release(ctx) } }
@@ -99,14 +99,14 @@ class AgentService : AccessibilityService() {
         agent = a
         bgDisplay = -1
         onMain {
-            overlay.show(); overlay.setStatus("开始：${a.task}")
+            overlay.show(); overlay.setStatus(getString(R.string.ag_status_start, a.task))
             if (config.background && VirtualScreen.supported()) overlay.setBackground(true)
         }
         job = scope.launch {
             try {
                 a.run()
             } finally {
-                if (!a.isFinished) a.finish(false, "任务意外结束")
+                if (!a.isFinished) a.finish(false, getString(R.string.ag_finish_unexpected))
                 if (background) VirtualScreen.idleSince = SystemClock.elapsedRealtime()
                 bgDisplay = -1
                 onMain {
@@ -123,12 +123,13 @@ class AgentService : AccessibilityService() {
         AgentBus.notifyChanged()
     }
 
-    fun stopTask(reason: String) {
+    /** [stopped] = false records the task as failed rather than stopped (e.g. the service went away). */
+    fun stopTask(reason: String, stopped: Boolean = true) {
         val a = agent ?: return
         if (!isRunning) return
-        a.log("■ 已停止：$reason")
+        a.log(getString(R.string.ag_log_stopped, reason))
         a.stoppedByUser = true
-        a.finish(false, reason)
+        a.finish(false, reason, stopped)
         job?.cancel()
         onMain { overlay.hide() }
         AgentBus.notifyChanged()
@@ -150,12 +151,12 @@ class AgentService : AccessibilityService() {
      * otherwise why the task has to run on the user's screen.
      */
     suspend fun enterBackground(): String? {
-        if (!VirtualScreen.supported()) return "需要 Android 14 或更高版本"
-        if (ShizukuShell.state() != ShizukuShell.State.READY) return "需要 Shizuku 已运行并已授权"
+        if (!VirtualScreen.supported()) return getString(R.string.ag_bg_need_android14)
+        if (ShizukuShell.state() != ShizukuShell.State.READY) return getString(R.string.ag_bg_need_shizuku)
         val m = getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
         val w = minOf(m.width(), m.height()) // always portrait: phone apps are laid out for it
         val h = maxOf(m.width(), m.height())
-        VirtualScreen.ensure(this, w, h, resources.configuration.densityDpi)?.let { return "无法创建虚拟屏幕：$it" }
+        VirtualScreen.ensure(this, w, h, resources.configuration.densityDpi)?.let { return getString(R.string.ag_bg_create_failed, it) }
         VirtualScreen.idleSince = 0L
         bgDisplay = VirtualScreen.displayId
         onMain { overlay.setBackground(true); showPreview() }
@@ -165,7 +166,7 @@ class AgentService : AccessibilityService() {
     /** The floating preview of the background screen; stays while the screen exists, also between tasks. */
     fun showPreview() {
         overlay.showPreview(
-            onStop = { stopTask("用户点击了停止") },
+            onStop = { stopTask(getString(R.string.ag_stop_user_tapped)) },
             onFront = { scope.launch { moveToFront() } },
             onClose = { scope.launch { closeBackground() } },
             isRunning = { isRunning && background },
@@ -174,14 +175,14 @@ class AgentService : AccessibilityService() {
 
     /** Puts what the background screen shows on the user's screen and closes the background screen. */
     suspend fun moveToFront() {
-        if (isRunning && background) stopTask("用户把后台屏幕移到了前台")
+        if (isRunning && background) stopTask(getString(R.string.ag_stop_moved_front))
         val moved = VirtualScreen.bringToFront(this)
         closeBackground()
-        if (!moved) onMain { android.widget.Toast.makeText(this, "后台屏幕上没有应用", android.widget.Toast.LENGTH_SHORT).show() }
+        if (!moved) onMain { android.widget.Toast.makeText(this, getString(R.string.ag_toast_bg_empty), android.widget.Toast.LENGTH_SHORT).show() }
     }
 
     suspend fun closeBackground() {
-        if (isRunning && background) stopTask("用户关闭了后台屏幕")
+        if (isRunning && background) stopTask(getString(R.string.ag_stop_bg_closed))
         VirtualScreen.release(this)
         onMain { overlay.hidePreview() }
     }

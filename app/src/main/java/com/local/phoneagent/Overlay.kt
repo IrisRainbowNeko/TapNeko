@@ -125,7 +125,7 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
         hideResult()
         if (root != null) return
         titleView = TextView(service).apply {
-            textSize = 12f; typeface = medium; setTextColor(LAVENDER); text = "TapNeko · 正在执行"
+            textSize = 12f; typeface = medium; setTextColor(LAVENDER); text = "TapNeko · " + service.getString(R.string.ov_running)
         }
         statusView = TextView(service).apply {
             setTextColor(TEXT)
@@ -133,7 +133,7 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
             maxLines = 5
             ellipsize = android.text.TextUtils.TruncateAt.END
             setLineSpacing(0f, 1.15f)
-            text = "准备中…"
+            text = service.getString(R.string.ov_preparing)
             setPadding(0, dp(8), 0, dp(10))
         }
         actionRow = LinearLayout(service).apply {
@@ -181,9 +181,9 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
         hide()
         hideResult()
         val (title, color) = when (status) {
-            Agent.Status.DONE -> "✓  任务完成" to Color.rgb(143, 217, 168)
-            Agent.Status.STOPPED -> "■  已停止" to Color.rgb(200, 196, 214)
-            else -> "!  未完成" to Color.rgb(255, 180, 171)
+            Agent.Status.DONE -> service.getString(R.string.ov_result_done) to Color.rgb(143, 217, 168)
+            Agent.Status.STOPPED -> service.getString(R.string.ov_result_stopped) to Color.rgb(200, 196, 214)
+            else -> service.getString(R.string.ov_result_unfinished) to Color.rgb(255, 180, 171)
         }
         val text = message.replace("**", "").replace("__", "")
         val titleView = TextView(service).apply {
@@ -218,13 +218,13 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
             setPadding(0, dp(12), 0, 0)
-            addView(pill("复制", Pill.NEUTRAL) {
+            addView(pill(service.getString(R.string.ov_copy), Pill.NEUTRAL) {
                 service.getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("TapNeko", text))
-                Toast.makeText(service, "已复制", Toast.LENGTH_SHORT).show()
+                Toast.makeText(service, service.getString(R.string.ov_copied), Toast.LENGTH_SHORT).show()
             })
-            addView(pill("详情", Pill.NEUTRAL) { hideResult(); onDetails() })
-            addView(pill("关闭", Pill.PRIMARY) { hideResult() })
+            addView(pill(service.getString(R.string.ov_details), Pill.NEUTRAL) { hideResult(); onDetails() })
+            addView(pill(service.getString(R.string.ov_close), Pill.PRIMARY) { hideResult() })
         }
         val head = header(titleView, "TapNeko")
         val card = LinearLayout(service).apply {
@@ -251,8 +251,8 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
     fun setStatus(text: String) {
         if (previewRunning()) {
             previewStatus?.text = text
-            // "第 3 步：思考中…" → "第 3 步" for the collapsed bubble.
-            previewShort = text.lineSequence().first().substringBefore('：').take(12)
+            // "第 3 步：思考中…" → "第 3 步" (or "Step 3: …" → "Step 3") for the collapsed bubble.
+            previewShort = text.lineSequence().first().split("：", ": ", limit = 2).first().take(12)
             updatePreviewTitle()
         }
         if (root == null) return
@@ -301,11 +301,11 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
         pendingConfirm = d
         panelNeeded(true)
         setTouchable(true)
-        setTitle("需要你确认", AMBER)
+        setTitle(service.getString(R.string.ov_confirm_title), AMBER)
         statusView.text = description
         showButtons(listOf(
-            Triple("拒绝", Pill.NEUTRAL) { finishConfirm(false) },
-            Triple("允许", Pill.PRIMARY) { finishConfirm(true) },
+            Triple(service.getString(R.string.ov_deny), Pill.NEUTRAL) { finishConfirm(false) },
+            Triple(service.getString(R.string.ov_allow), Pill.PRIMARY) { finishConfirm(true) },
         ))
         return d
     }
@@ -323,19 +323,19 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
     fun showQuestion(question: String, options: List<String>, onPick: (String) -> Unit, onReply: () -> Unit) {
         if (root == null) return
         panelNeeded(true)
-        setTitle("智能体在问你", AMBER)
+        setTitle(service.getString(R.string.ov_question_title), AMBER)
         statusView.text = question
         optionsBox.removeAllViews()
         // Tapping an option only selects it; 确定 sends it. One stray tap shouldn't answer for the user.
         var picked: String? = null
         fun buttons() = showButtons(buildList {
-            add(Triple("停止", Pill.DANGER) { onStop() })
-            add(if (options.isEmpty()) Triple("去回复", Pill.PRIMARY, onReply) else Triple("自己输入", Pill.NEUTRAL, onReply))
+            add(Triple(service.getString(R.string.ov_stop), Pill.DANGER) { onStop() })
+            add(if (options.isEmpty()) Triple(service.getString(R.string.ov_go_reply), Pill.PRIMARY, onReply) else Triple(service.getString(R.string.ov_type_own), Pill.NEUTRAL, onReply))
             picked?.let { opt ->
-                add(Triple("确定", Pill.PRIMARY) {
+                add(Triple(service.getString(R.string.ov_send), Pill.PRIMARY) {
                     clearOptions()
-                    statusView.text = "已回复：$opt"
-                    showButtons(listOf(Triple("停止", Pill.DANGER) { onStop() }))
+                    statusView.text = service.getString(R.string.ov_replied, opt)
+                    showButtons(listOf(Triple(service.getString(R.string.ov_stop), Pill.DANGER) { onStop() }))
                     panelNeeded(false)
                     onPick(opt)
                 })
@@ -387,9 +387,9 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
 
     fun resetButtons() {
         panelNeeded(false)
-        if (root != null) setTitle("正在执行", LAVENDER)
+        if (root != null) setTitle(service.getString(R.string.ov_running), LAVENDER)
         clearOptions()
-        showButtons(listOf(Triple("停止", Pill.DANGER) { onStop() }))
+        showButtons(listOf(Triple(service.getString(R.string.ov_stop), Pill.DANGER) { onStop() }))
     }
 
     private fun setTitle(t: String, color: Int) {
@@ -414,7 +414,7 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
     private var previewWidth = 0
     /** Collapsed to a small bubble (no picture): kept for the whole service lifetime, across tasks. */
     private var previewCollapsed = false
-    private var previewShort = "准备中"
+    private var previewShort = service.getString(R.string.ov_preparing_short)
     private var previewRunning: () -> Boolean = { false }
     private var previewActions: Triple<() -> Unit, () -> Unit, () -> Unit>? = null
     private var shownFrame = -1L
@@ -443,7 +443,7 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
         val imgW = w - dp(16)
         val ratio = if (VirtualScreen.width > 0) VirtualScreen.height.toFloat() / VirtualScreen.width else 2.2f
         val title = TextView(service).apply {
-            text = "后台屏幕"; textSize = 11f; typeface = medium; setTextColor(LAVENDER)
+            text = service.getString(R.string.ov_bg_screen); textSize = 11f; typeface = medium; setTextColor(LAVENDER)
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
         }
@@ -470,7 +470,7 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
             setTextColor(TEXT); textSize = 11f; maxLines = 3
             ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, dp(6), 0, dp(4))
-            text = "准备中…"
+            text = service.getString(R.string.ov_preparing)
         }
         val buttons = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
         val card = LinearLayout(service).apply {
@@ -533,7 +533,7 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
     }
 
     private fun updatePreviewTitle() {
-        previewTitle?.text = if (previewCollapsed) "后台 · $previewShort" else "后台屏幕"
+        previewTitle?.text = if (previewCollapsed) service.getString(R.string.ov_bg_collapsed, previewShort) else service.getString(R.string.ov_bg_screen)
     }
 
     private fun tickPreview() {
@@ -545,12 +545,12 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
             shownRunning = running
             previewButtons?.let { row ->
                 row.removeAllViews()
-                if (running) row.addView(smallPill("停止", Pill.DANGER, onStop))
-                row.addView(smallPill("前台", Pill.NEUTRAL, onFront))
-                if (!running) row.addView(smallPill("关闭", Pill.PRIMARY, onClose))
+                if (running) row.addView(smallPill(service.getString(R.string.ov_stop), Pill.DANGER, onStop))
+                row.addView(smallPill(service.getString(R.string.ov_to_front), Pill.NEUTRAL, onFront))
+                if (!running) row.addView(smallPill(service.getString(R.string.ov_close), Pill.PRIMARY, onClose))
             }
-            if (!running) previewStatus?.text = "空闲 · 可继续对话，或点「前台」接手"
-            previewShort = if (running) "运行中" else "空闲"
+            if (!running) previewStatus?.text = service.getString(R.string.ov_bg_idle_hint)
+            previewShort = if (running) service.getString(R.string.ov_bg_running) else service.getString(R.string.ov_bg_idle)
             updatePreviewTitle()
         }
         if (previewCollapsed) return

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="service_description">让 AI 智能体读取屏幕内容并代你点击、滑动和输入。开启后，屏幕上的所有内容（包括聊天和个人信息）都会发送给你在应用里配置的大模型服务。</string>
+</resources>

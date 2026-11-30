@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Overlay.kt: floating panel -->
+    <string name="ov_running">Running</string>
+    <string name="ov_preparing">Preparing…</string>
+    <string name="ov_preparing_short">Preparing</string>
+    <string name="ov_result_done">✓  Task complete</string>
+    <string name="ov_result_stopped">■  Stopped</string>
+    <string name="ov_result_unfinished">!  Not finished</string>
+    <string name="ov_copy">Copy</string>
+    <string name="ov_copied">Copied</string>
+    <string name="ov_details">Details</string>
+    <string name="ov_close">Close</string>
+    <string name="ov_confirm_title">Needs your confirmation</string>
+    <string name="ov_allow">Allow</string>
+    <string name="ov_deny">Deny</string>
+    <string name="ov_stop">Stop</string>
+    <string name="ov_question_title">The agent is asking you</string>
+    <string name="ov_go_reply">Reply</string>
+    <string name="ov_type_own">Write my own</string>
+    <string name="ov_send">Send</string>
+    <string name="ov_replied">Replied: %1$s</string>
+    <string name="ov_bg_screen">Background screen</string>
+    <string name="ov_bg_collapsed">Background · %1$s</string>
+    <string name="ov_to_front">To front</string>
+    <string name="ov_bg_idle_hint">Idle · Continue the chat, or tap “To front” to take over</string>
+    <string name="ov_bg_running">Running</string>
+    <string name="ov_bg_idle">Idle</string>
+
+    <!-- Llm.kt / Sessions.kt: model call errors -->
+    <string name="llm_err_no_api_key">API key is not set yet</string>
+    <string name="llm_err_no_model">Model name is not set yet</string>
+    <string name="llm_err_no_base_url">API URL is not set yet</string>
+    <string name="llm_err_no_model_list">No model list in the response: %1$s</string>
+    <string name="llm_err_model_list_empty">The model list is empty</string>
+    <string name="llm_err_network">Network error: %1$s</string>
+    <string name="llm_err_request_failed">Request failed</string>
+    <string name="llm_err_invalid_url">Invalid API URL: %1$s</string>
+    <string name="llm_err_not_json">The response is not JSON: %1$s</string>
+    <string name="llm_err_refused_category">The model refused this request (%1$s)</string>
+    <string name="llm_err_refused">The model refused this request: %1$s</string>
+    <string name="llm_err_missing_field">No %1$s in the response: %2$s</string>
+    <string name="llm_err_missing_field_short">No %1$s in the response</string>
+    <string name="llm_err_no_text">The model returned no text (%1$s)</string>
+    <string name="llm_err_api">API error: %1$s</string>
+
+    <!-- Updater.kt -->
+    <string name="upd_check_failed">Update check failed: %1$s</string>
+    <string name="upd_allow_install">Allow TapNeko to install apps, then come back and tap again</string>
+    <string name="upd_failed">Update failed: %1$s</string>
+    <string name="upd_github_http">GitHub returned HTTP %1$d</string>
+    <string name="upd_no_apk">The latest release has no APK</string>
+    <string name="upd_download_failed_http">Download failed: HTTP %1$d</string>
+    <string name="upd_download_incomplete">Download incomplete (%1$d/%2$d bytes)</string>
+    <string name="upd_checksum_failed">File check failed (SHA-256 mismatch), deleted</string>
+    <string name="upd_install_failed">Install failed: %1$s</string>
+    <string name="upd_error_code">error %1$d</string>
+</resources>

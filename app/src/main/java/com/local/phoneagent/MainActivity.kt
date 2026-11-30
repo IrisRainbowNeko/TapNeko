@@ -135,6 +135,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.annotation.StringRes
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.focus.onFocusChanged
@@ -251,7 +254,7 @@ private fun snapshot(ctx: Context): Snap {
         questionOptions = agent?.questionOptions ?: emptyList(),
         currentStatus = agent?.currentStatus ?: "",
         conversationId = conv?.id,
-        title = conv?.title ?: "新对话",
+        title = conv?.title ?: ctx.getString(R.string.m_new_chat),
         turns = turns,
         overrideModel = ChatStore.overrideModel,
         overrideEffort = ChatStore.overrideEffort,
@@ -262,15 +265,15 @@ internal fun toast(ctx: Context, msg: String) = Toast.makeText(ctx, msg, Toast.L
 
 internal fun copy(ctx: Context, text: String) {
     ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("TapNeko", text))
-    toast(ctx, "已复制")
+    toast(ctx, ctx.getString(R.string.m_copied))
 }
 
 /** Models sometimes still use Markdown emphasis; the chat shows plain text. */
 private fun plain(s: String) = s.replace("**", "").replace("__", "")
 
-private fun secs(ms: Long): String {
+private fun secs(ctx: Context, ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
-    return if (s < 60) "$s 秒" else "${s / 60} 分 ${s % 60} 秒"
+    return if (s < 60) ctx.getString(R.string.m_secs, s) else ctx.getString(R.string.m_mins_secs, s / 60, s % 60)
 }
 
 // ---------------------------------------------------------------- app
@@ -285,6 +288,9 @@ private fun App(tick: Int) {
         if (ChatStore.activeProvider != it.provider) { ChatStore.activeProvider = it.provider; AgentBus.notifyChanged() }
     }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    // A task the app starts for the user (e.g. setting up Shizuku), sent by the chat screen.
+    var autoTask by remember { mutableStateOf<String?>(null) }
+    var askShizuku by remember { mutableStateOf(false) }
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
@@ -304,13 +310,29 @@ private fun App(tick: Int) {
             ChatDrawer(snap, tick, cfg,
                 onNew = { ChatStore.newConversation(ctx); scope.launch { drawer.close() } },
                 onOpen = { ChatStore.open(ctx, it); scope.launch { drawer.close() } },
-                onSettings = { showSettings = true; scope.launch { drawer.close() } })
+                onSettings = { showSettings = true; scope.launch { drawer.close() } },
+                onSetupShizuku = { askShizuku = true })
         },
     ) {
         ChatScreen(snap, cfg, setCfg,
             openDrawer = { scope.launch { drawer.open() } },
-            openSettings = { showSettings = true })
+            openSettings = { showSettings = true },
+            autoTask = autoTask, onAutoTaskTaken = { autoTask = null })
     }
+    if (askShizuku) AlertDialog(
+        onDismissRequest = { askShizuku = false },
+        title = { Text(stringResource(R.string.m_shizuku_setup_title)) },
+        text = { Text(stringResource(R.string.m_shizuku_setup_text)) },
+        confirmButton = {
+            TextButton(onClick = {
+                askShizuku = false
+                scope.launch { drawer.close() }
+                ChatStore.newConversation(ctx)
+                autoTask = ctx.getString(R.string.m_shizuku_setup_task)
+            }) { Text(stringResource(R.string.m_shizuku_setup_go)) }
+        },
+        dismissButton = { TextButton(onClick = { askShizuku = false }) { Text(stringResource(R.string.m_cancel)) } },
+    )
 }
 
 // ---------------------------------------------------------------- drawer
@@ -318,7 +340,7 @@ private fun App(tick: Int) {
 @Composable
 private fun ChatDrawer(
     snap: Snap, tick: Int, cfg: AgentConfig,
-    onNew: () -> Unit, onOpen: (String) -> Unit, onSettings: () -> Unit,
+    onNew: () -> Unit, onOpen: (String) -> Unit, onSettings: () -> Unit, onSetupShizuku: () -> Unit,
 ) {
     val ctx = LocalContext.current
     val list = remember(tick) { ChatStore.list(ctx) }
@@ -332,14 +354,14 @@ private fun ChatDrawer(
             Text("TapNeko", style = MaterialTheme.typography.titleLarge)
         }
         NavigationDrawerItem(
-            label = { Text("新对话") }, icon = { Icon(Icons.Default.Create, null) }, selected = false, onClick = onNew,
+            label = { Text(stringResource(R.string.m_new_chat)) }, icon = { Icon(Icons.Default.Create, null) }, selected = false, onClick = onNew,
             modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
         )
-        Text("最近", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Text(stringResource(R.string.m_recent), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 28.dp, top = 14.dp, bottom = 6.dp))
         LazyColumn(Modifier.weight(1f)) {
             if (list.isEmpty()) item {
-                Text("还没有对话", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Text(stringResource(R.string.m_no_chats), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp))
             }
             items(list, key = { it.id }) { c ->
@@ -347,7 +369,7 @@ private fun ChatDrawer(
                     label = {
                         Column {
                             Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(DateUtils.getRelativeTimeSpanString(c.updatedAt).toString() + if (c.id == runningId) " · 运行中" else "",
+                            Text(DateUtils.getRelativeTimeSpanString(c.updatedAt).toString().let { if (c.id == runningId) stringResource(R.string.m_drawer_time_running, it) else it },
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     },
@@ -355,7 +377,7 @@ private fun ChatDrawer(
                     onClick = { onOpen(c.id) },
                     badge = {
                         if (c.id != runningId) IconButton(onClick = { confirmDelete = c }, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Default.Delete, "删除", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(Icons.Default.Delete, stringResource(R.string.m_delete), Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     },
                     modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
@@ -365,27 +387,27 @@ private fun ChatDrawer(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatusChip(snap.serviceOn, if (snap.serviceOn) "无障碍已开启" else "开启无障碍") {
+            StatusChip(snap.serviceOn, stringResource(if (snap.serviceOn) R.string.m_accessibility_on else R.string.m_accessibility_turn_on)) {
                 if (!snap.serviceOn) ctx.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
             }
             when (snap.shizuku) {
-                ShizukuShell.State.READY -> StatusChip(true, if (cfg.allowShell) "Shizuku 已授权" else "Shizuku（shell 关）") {}
-                ShizukuShell.State.NO_PERMISSION -> StatusChip(false, "授权 Shizuku") { ShizukuShell.requestPermission() }
-                ShizukuShell.State.NOT_RUNNING -> StatusChip(null, "Shizuku 未运行") {}
+                ShizukuShell.State.READY -> StatusChip(true, stringResource(if (cfg.allowShell) R.string.m_shizuku_granted else R.string.m_shizuku_shell_off)) {}
+                ShizukuShell.State.NO_PERMISSION -> StatusChip(false, stringResource(R.string.m_shizuku_grant)) { ShizukuShell.requestPermission() }
+                ShizukuShell.State.NOT_RUNNING -> StatusChip(null, stringResource(R.string.m_shizuku_not_running)) { onSetupShizuku() }
             }
         }
         NavigationDrawerItem(
-            label = { Text("设置") }, icon = { Icon(Icons.Default.Settings, null) }, selected = false, onClick = onSettings,
+            label = { Text(stringResource(R.string.m_settings)) }, icon = { Icon(Icons.Default.Settings, null) }, selected = false, onClick = onSettings,
             modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).padding(bottom = 12.dp),
         )
     }
     confirmDelete?.let { c ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
-            title = { Text("删除对话？") },
-            text = { Text("「${c.title}」和它附带的图片会被删除，无法恢复。") },
-            confirmButton = { TextButton(onClick = { ChatStore.delete(ctx, c.id); confirmDelete = null }) { Text("删除", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("取消") } },
+            title = { Text(stringResource(R.string.m_delete_chat_title)) },
+            text = { Text(stringResource(R.string.m_delete_chat_text, c.title)) },
+            confirmButton = { TextButton(onClick = { ChatStore.delete(ctx, c.id); confirmDelete = null }) { Text(stringResource(R.string.m_delete), color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text(stringResource(R.string.m_cancel)) } },
         )
     }
 }
@@ -397,6 +419,7 @@ private fun ChatDrawer(
 private fun ChatScreen(
     snap: Snap, cfg: AgentConfig, setCfg: (AgentConfig) -> Unit,
     openDrawer: () -> Unit, openSettings: () -> Unit,
+    autoTask: String? = null, onAutoTaskTaken: () -> Unit = {},
 ) {
     val ctx = LocalContext.current
     var draft by rememberSaveable { mutableStateOf("") }
@@ -410,7 +433,7 @@ private fun ChatScreen(
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
             val room = MAX_ATTACHMENTS - attachments.size
-            if (uris.size > room) toast(ctx, "最多附 $MAX_ATTACHMENTS 张图片")
+            if (uris.size > room) toast(ctx, ctx.resources.getQuantityString(R.plurals.m_max_attachments, MAX_ATTACHMENTS, MAX_ATTACHMENTS))
             val paths = withContext(Dispatchers.IO) { uris.take(room).mapNotNull { ChatStore.importImage(ctx, it) } }
             attachments.addAll(paths)
         }
@@ -424,17 +447,19 @@ private fun ChatScreen(
             draft = ""
             return
         }
-        val svc = AgentService.instance ?: return toast(ctx, "请先开启无障碍服务")
-        if (snap.running) return toast(ctx, "上一条消息还在执行")
+        val svc = AgentService.instance ?: return toast(ctx, ctx.getString(R.string.m_enable_service_first))
+        if (snap.running) return toast(ctx, ctx.getString(R.string.m_previous_running))
         if (text.isBlank() && images.isEmpty()) return
         val run = ChatStore.effectiveConfig(cfg)
-        if (run.apiKey.isBlank() || run.model.isBlank()) { toast(ctx, "请先在设置里填写 API Key 和模型"); openSettings(); return }
+        if (run.apiKey.isBlank() || run.model.isBlank()) { toast(ctx, ctx.getString(R.string.m_fill_key_model)); openSettings(); return }
         val (conv, turn) = ChatStore.addTurn(ctx, text.trim(), images)
         svc.startTask(conv, turn, run)
         draft = ""
         attachments.clear()
         // Stay in the chat: the agent leaves it itself (open_app / hide_chat) only when it needs the phone screen.
     }
+
+    LaunchedEffect(autoTask) { autoTask?.let { onAutoTaskTaken(); send(it, emptyList()) } }
 
     // Keep the newest message in view as the agent works.
     val lastEvents = snap.turns.lastOrNull()?.events?.size ?: 0
@@ -449,7 +474,7 @@ private fun ChatScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
-                navigationIcon = { IconButton(onClick = openDrawer) { Icon(Icons.Default.Menu, "对话列表") } },
+                navigationIcon = { IconButton(onClick = openDrawer) { Icon(Icons.Default.Menu, stringResource(R.string.m_chat_list)) } },
                 title = {
                     Column {
                         Text(snap.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -459,7 +484,7 @@ private fun ChatScreen(
                 },
                 actions = {
                     IconButton(onClick = { ChatStore.newConversation(ctx) }, enabled = snap.turns.isNotEmpty()) {
-                        Icon(Icons.Default.Create, "新对话")
+                        Icon(Icons.Default.Create, stringResource(R.string.m_new_chat))
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -492,7 +517,7 @@ private fun ChatScreen(
                 onAttach = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 snap = snap, cfg = cfg, setCfg = setCfg,
                 onSend = { send(draft, attachments.toList()) },
-                onStop = { AgentService.instance?.stopTask("用户点击了停止") },
+                onStop = { AgentService.instance?.stopTask(ctx.getString(R.string.m_stop_reason_user)) },
             )
         }
     }
@@ -514,21 +539,21 @@ private fun ServiceBanner() {
             Icon(Icons.Default.Warning, null, tint = MaterialTheme.colorScheme.onErrorContainer)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text("无障碍服务未开启", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onErrorContainer)
-                Text("开启后才能读取屏幕、替你操作。点这里去开启", style = MaterialTheme.typography.bodySmall,
+                Text(stringResource(R.string.m_service_off_title), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onErrorContainer)
+                Text(stringResource(R.string.m_service_off_text), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onErrorContainer)
             }
         }
     }
 }
 
-private data class Suggestion(val icon: ImageVector, val title: String, val text: String)
+private data class Suggestion(val icon: ImageVector, @StringRes val title: Int, @StringRes val text: Int)
 
 private val SUGGESTIONS = listOf(
-    Suggestion(Icons.Default.Info, "查状态", "查看电量和剩余存储空间"),
-    Suggestion(Icons.Default.Settings, "改设置", "把屏幕亮度调到最高"),
-    Suggestion(Icons.Default.Search, "去搜索", "打开 Chrome 搜索今天的天气"),
-    Suggestion(Icons.Default.Face, "看图片", "看看我附的这张图，告诉我上面写了什么"),
+    Suggestion(Icons.Default.Info, R.string.m_sugg_status_title, R.string.m_sugg_status_text),
+    Suggestion(Icons.Default.Settings, R.string.m_sugg_settings_title, R.string.m_sugg_settings_text),
+    Suggestion(Icons.Default.Search, R.string.m_sugg_search_title, R.string.m_sugg_search_text),
+    Suggestion(Icons.Default.Face, R.string.m_sugg_image_title, R.string.m_sugg_image_text),
 )
 
 @Composable
@@ -539,16 +564,17 @@ private fun EmptyState(onPick: (String) -> Unit) {
     ) {
         Image(painterResource(R.mipmap.ic_launcher_bg), null, Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)))
         Spacer(Modifier.height(18.dp))
-        Text("今天想让我做点什么？", style = MaterialTheme.typography.headlineSmall)
+        Text(stringResource(R.string.m_empty_title), style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(6.dp))
-        Text("我会读取屏幕、像人一样点按和输入。可以附上图片，也可以接着上一条继续说。",
+        Text(stringResource(R.string.m_empty_text),
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         Spacer(Modifier.height(28.dp))
         SUGGESTIONS.chunked(2).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 row.forEach { s ->
+                    val text = stringResource(s.text)
                     Surface(
-                        onClick = { onPick(s.text) }, shape = MaterialTheme.shapes.medium,
+                        onClick = { onPick(text) }, shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         modifier = Modifier.weight(1f).height(104.dp),
@@ -556,8 +582,8 @@ private fun EmptyState(onPick: (String) -> Unit) {
                         Column(Modifier.padding(14.dp)) {
                             Icon(s.icon, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                             Spacer(Modifier.height(8.dp))
-                            Text(s.title, style = MaterialTheme.typography.titleSmall)
-                            Text(s.text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            Text(stringResource(s.title), style = MaterialTheme.typography.titleSmall)
+                            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
@@ -607,14 +633,14 @@ private fun AgentMessage(t: TurnView, snap: Snap, isLast: Boolean, onRetry: () -
             Text("TapNeko", style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.width(8.dp))
             val (label, color) = when {
-                waiting -> "等待你回复" to extra.warning
-                t.live -> "正在操作手机" to cs.primary
-                t.status == ChatTurn.DONE -> "完成" to extra.success
-                t.status == ChatTurn.STOPPED -> "已停止" to cs.outline
-                t.status == "interrupted" -> "已中断" to cs.outline
-                else -> "未完成" to cs.error
+                waiting -> R.string.m_state_waiting to extra.warning
+                t.live -> R.string.m_state_working to cs.primary
+                t.status == ChatTurn.DONE -> R.string.m_state_done to extra.success
+                t.status == ChatTurn.STOPPED -> R.string.m_state_stopped to cs.outline
+                t.status == "interrupted" -> R.string.m_state_interrupted to cs.outline
+                else -> R.string.m_state_unfinished to cs.error
             }
-            Text(label, style = MaterialTheme.typography.labelMedium, color = color)
+            Text(stringResource(label), style = MaterialTheme.typography.labelMedium, color = color)
         }
         Spacer(Modifier.height(10.dp))
 
@@ -624,7 +650,7 @@ private fun AgentMessage(t: TurnView, snap: Snap, isLast: Boolean, onRetry: () -
             Spacer(Modifier.height(10.dp))
             Surface(color = cs.tertiaryContainer, shape = MaterialTheme.shapes.medium) {
                 Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                    Text("它在问你", style = MaterialTheme.typography.labelLarge, color = cs.onTertiaryContainer)
+                    Text(stringResource(R.string.m_asking_you), style = MaterialTheme.typography.labelLarge, color = cs.onTertiaryContainer)
                     Spacer(Modifier.height(4.dp))
                     Text(snap.question, style = MaterialTheme.typography.bodyLarge, color = cs.onTertiaryContainer)
                     // Tapping an option only selects it; 确定 sends it, so a stray tap doesn't answer.
@@ -643,12 +669,12 @@ private fun AgentMessage(t: TurnView, snap: Snap, isLast: Boolean, onRetry: () -
                         }
                         picked?.let { opt ->
                             Spacer(Modifier.height(10.dp))
-                            androidx.compose.material3.Button(onClick = { picked = null; onReply(opt) }, modifier = Modifier.fillMaxWidth()) { Text("确定：$opt", maxLines = 1,
+                            androidx.compose.material3.Button(onClick = { picked = null; onReply(opt) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.m_send_option, opt), maxLines = 1,
                                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) }
                         }
                     }
                     Spacer(Modifier.height(6.dp))
-                    Text(if (snap.questionOptions.isEmpty()) "在下方输入框里回复" else "选一个选项再点确定，或在下方输入框里回复",
+                    Text(stringResource(if (snap.questionOptions.isEmpty()) R.string.m_reply_below else R.string.m_pick_or_reply),
                         style = MaterialTheme.typography.bodySmall, color = cs.onTertiaryContainer.copy(alpha = 0.7f))
                 }
             }
@@ -663,24 +689,24 @@ private fun AgentMessage(t: TurnView, snap: Snap, isLast: Boolean, onRetry: () -
             }
         } else if (!t.live && t.status == "interrupted") {
             Spacer(Modifier.height(12.dp))
-            Text("这次执行被中断了（应用或服务被关闭）。", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            Text(stringResource(R.string.m_interrupted_text), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
         }
 
         if (!t.live) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (result != null) TextButton(onClick = { copy(ctx, plain(result)) }, contentPadding = PaddingValues(horizontal = 10.dp)) {
-                Text("复制", style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.m_copy), style = MaterialTheme.typography.labelLarge)
             }
             if (isLast && !snap.running) TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 10.dp)) {
                 Icon(Icons.Default.Refresh, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp))
-                Text("重新执行", style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.m_run_again), style = MaterialTheme.typography.labelLarge)
             }
             // A finished task that actually used the phone can become a skill.
             if (t.status == ChatTurn.DONE && t.events.any { it.type == "action" }) TextButton(onClick = onSaveSkill,
                 contentPadding = PaddingValues(horizontal = 10.dp)) {
-                Text("存为技能", style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.m_save_as_skill), style = MaterialTheme.typography.labelLarge)
             }
             Spacer(Modifier.weight(1f))
-            if (t.endedAt > 0) Text("${t.steps} 步 · ${secs(t.endedAt - t.startedAt)}",
+            if (t.endedAt > 0) Text(pluralStringResource(R.plurals.m_steps_count, t.steps, t.steps) + " · " + secs(ctx, t.endedAt - t.startedAt),
                 style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
         }
     }
@@ -707,8 +733,12 @@ private fun ActivityBlock(t: TurnView, snap: Snap) {
                 else Icon(Icons.AutoMirrored.Filled.List, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    if (t.live) "第 ${t.steps.coerceAtLeast(1)} 步 · ${snap.currentStatus.lineSequence().firstOrNull()?.substringAfter("：")?.take(40) ?: "准备中"}"
-                    else if (actions == 0) "没有操作手机，直接回答" else "执行了 $actions 个操作，共 ${t.steps} 步",
+                    // The status line reads "Step N: …" / "第 N 步：…"; drop that label (up to the first colon).
+                    if (t.live) stringResource(R.string.m_step_status, t.steps.coerceAtLeast(1),
+                        snap.currentStatus.lineSequence().firstOrNull()?.replaceFirst(Regex("^.*?[：:]\\s*"), "")?.take(40) ?: stringResource(R.string.m_preparing))
+                    else if (actions == 0) stringResource(R.string.m_no_actions)
+                    else stringResource(R.string.m_activity_summary, pluralStringResource(R.plurals.m_actions_count, actions, actions),
+                        pluralStringResource(R.plurals.m_steps_count, t.steps, t.steps)),
                     style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
@@ -759,9 +789,9 @@ private fun EventRow(e: AgentEvent, isLast: Boolean) {
                         maxLines = 3, overflow = TextOverflow.Ellipsis)
                     e.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
                 }
-                "ask" -> Text("问你：${e.text}", style = MaterialTheme.typography.bodyMedium)
-                "reply" -> Text("你回复：${e.text}", style = MaterialTheme.typography.bodyMedium)
-                "error" -> Text(e.text + (e.detail?.let { "：${it.take(160)}" } ?: ""), style = MaterialTheme.typography.bodySmall, color = cs.error)
+                "ask" -> Text(stringResource(R.string.m_event_ask, e.text), style = MaterialTheme.typography.bodyMedium)
+                "reply" -> Text(stringResource(R.string.m_event_reply, e.text), style = MaterialTheme.typography.bodyMedium)
+                "error" -> Text(e.detail?.let { stringResource(R.string.m_event_error_detail, e.text, it.take(160)) } ?: e.text, style = MaterialTheme.typography.bodySmall, color = cs.error)
                 "pending" -> Text(e.text, style = MaterialTheme.typography.bodySmall, color = cs.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 else -> Text(e.text, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
             }
@@ -786,7 +816,7 @@ private fun Composer(
         modifier = Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 10.dp),
     ) {
         Column(Modifier.padding(top = 6.dp)) {
-            if (snap.waiting) Text("回复它的问题", style = MaterialTheme.typography.labelMedium, color = LocalExtraColors.current.warning,
+            if (snap.waiting) Text(stringResource(R.string.m_reply_to_question), style = MaterialTheme.typography.labelMedium, color = LocalExtraColors.current.warning,
                 modifier = Modifier.padding(start = 20.dp, top = 6.dp))
             if (attachments.isNotEmpty() && !snap.waiting) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, top = 8.dp),
@@ -796,7 +826,7 @@ private fun Composer(
                             Thumb(p, 64.dp) { onView(p) }
                             Surface(onClick = { onRemove(p) }, shape = CircleShape, color = cs.inverseSurface,
                                 modifier = Modifier.align(Alignment.TopEnd).padding(3.dp).size(20.dp)) {
-                                Icon(Icons.Default.Close, "移除", Modifier.padding(3.dp), tint = cs.inverseOnSurface)
+                                Icon(Icons.Default.Close, stringResource(R.string.m_remove), Modifier.padding(3.dp), tint = cs.inverseOnSurface)
                             }
                         }
                     }
@@ -806,12 +836,12 @@ private fun Composer(
                 value = draft, onValueChange = onDraft,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
                 placeholder = {
-                    Text(when {
-                        snap.waiting -> "输入回复…"
-                        busy -> "正在执行，完成后可以接着说"
-                        snap.turns.isEmpty() -> "让它帮你做点什么…"
-                        else -> "接着说，或提出新的要求…"
-                    })
+                    Text(stringResource(when {
+                        snap.waiting -> R.string.m_hint_reply
+                        busy -> R.string.m_hint_busy
+                        snap.turns.isEmpty() -> R.string.m_hint_first
+                        else -> R.string.m_hint_next
+                    }))
                 },
                 enabled = !busy,
                 maxLines = 6,
@@ -825,7 +855,7 @@ private fun Composer(
             )
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onAttach, enabled = !snap.running && attachments.size < MAX_ATTACHMENTS) {
-                    Icon(Icons.Default.Add, "添加图片")
+                    Icon(Icons.Default.Add, stringResource(R.string.m_add_image))
                 }
                 // The model pill gives up width first (its name ellipsizes) so nothing slides under the send button.
                 Row(Modifier.weight(1f).padding(end = 8.dp),
@@ -836,12 +866,12 @@ private fun Composer(
                 if (busy) {
                     FilledIconButton(onClick = onStop, colors = IconButtonDefaults.filledIconButtonColors(
                         containerColor = cs.errorContainer, contentColor = cs.onErrorContainer)) {
-                        Icon(Icons.Default.Close, "停止")
+                        Icon(Icons.Default.Close, stringResource(R.string.m_stop))
                     }
                 } else {
                     val canSend = if (snap.waiting) draft.isNotBlank() else (draft.isNotBlank() || attachments.isNotEmpty()) && snap.serviceOn
                     FilledIconButton(onClick = onSend, enabled = canSend) {
-                        Icon(Icons.AutoMirrored.Filled.Send, "发送", Modifier.size(20.dp))
+                        Icon(Icons.AutoMirrored.Filled.Send, stringResource(R.string.m_send), Modifier.size(20.dp))
                     }
                 }
             }
@@ -857,17 +887,22 @@ private fun Composer(
 private fun modelLabel(ctx: Context, snap: Snap, cfg: AgentConfig): String {
     val model = snap.overrideModel ?: cfg.model
     val e = shownEffort(ctx, cfg, model, snap.overrideEffort ?: cfg.effort)
-    val m = model.ifBlank { "未设置模型" }
-    return if (e.isBlank()) m else "$m · ${effortTitle(e)}"
+    val m = model.ifBlank { ctx.getString(R.string.m_no_model) }
+    return if (e.isBlank()) m else "$m · ${effortTitle(ctx, e)}"
 }
 
-private val EFFORT_NAMES = mapOf("" to "默认", "none" to "不思考", "minimal" to "最低", "low" to "低", "medium" to "中",
-    "high" to "高", "xhigh" to "超高", "max" to "极限")
+private val EFFORT_NAMES = mapOf("" to R.string.m_default, "none" to R.string.m_effort_none, "minimal" to R.string.m_effort_minimal,
+    "low" to R.string.m_effort_low, "medium" to R.string.m_effort_medium, "high" to R.string.m_effort_high,
+    "xhigh" to R.string.m_effort_xhigh, "max" to R.string.m_effort_max)
 
-private fun effortName(e: String) = EFFORT_NAMES[e] ?: e
+private fun effortName(ctx: Context, e: String) = EFFORT_NAMES[e]?.let { ctx.getString(it) } ?: e
 
-/** "X强度", or just "不思考" when thinking is off. */
-private fun effortTitle(e: String) = when (e) { "" -> "默认强度"; "none" -> "不思考"; else -> "${effortName(e)}强度" }
+/** "X effort", or just "No thinking" when thinking is off. */
+private fun effortTitle(ctx: Context, e: String) = when (e) {
+    "" -> ctx.getString(R.string.m_effort_title_default)
+    "none" -> ctx.getString(R.string.m_effort_none)
+    else -> ctx.getString(R.string.m_effort_title, effortName(ctx, e))
+}
 
 /** [effort] as the level it really means for [model] (e.g. DeepSeek treats medium as high). */
 private fun shownEffort(ctx: Context, cfg: AgentConfig, model: String, effort: String) =
@@ -891,12 +926,12 @@ private fun ModelPill(snap: Snap, cfg: AgentConfig, modifier: Modifier = Modifie
     Box(modifier) {
         Surface(onClick = { page = 0; open = true }, shape = CircleShape, color = cs.surfaceContainerHighest) {
             Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(model.ifBlank { "选择模型" }, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                Text(model.ifBlank { stringResource(R.string.m_choose_model) }, style = MaterialTheme.typography.labelLarge, maxLines = 1,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).widthIn(max = 130.dp),
                     color = if (custom) cs.primary else cs.onSurface)
                 if (effort.isNotBlank()) {
                     Spacer(Modifier.width(5.dp))
-                    Text(effortName(effort), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant, maxLines = 1)
+                    Text(effortName(ctx, effort), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant, maxLines = 1)
                 }
             }
         }
@@ -918,14 +953,14 @@ private fun EffortPage(model: String, effort: String, cfg: AgentConfig, custom: 
     val idx = levels.indexOf(effort).coerceAtLeast(0)
     Box(Modifier.width(290.dp).padding(horizontal = 18.dp, vertical = 10.dp)) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(effortTitle(levels[idx]), style = MaterialTheme.typography.titleLarge, color = cs.primary)
+            Text(effortTitle(ctx, levels[idx]), style = MaterialTheme.typography.titleLarge, color = cs.primary)
             Row(
                 Modifier.clip(CircleShape).clickable(onClick = onModels).padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(model.ifBlank { "选择模型" }, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
+                Text(model.ifBlank { stringResource(R.string.m_choose_model) }, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "选择模型", Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.m_choose_model), Modifier.size(18.dp), tint = cs.onSurfaceVariant)
             }
             Spacer(Modifier.height(10.dp))
             Slider(
@@ -937,15 +972,15 @@ private fun EffortPage(model: String, effort: String, cfg: AgentConfig, custom: 
                 valueRange = 0f..(levels.size - 1).toFloat(), steps = levels.size - 2,
             )
             Row(Modifier.fillMaxWidth()) {
-                Text("默认", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                Text(stringResource(R.string.m_default), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                 Spacer(Modifier.weight(1f))
-                Text(effortName(levels.last()), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                Text(effortName(ctx, levels.last()), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
             }
         }
         if (custom) IconButton(
             onClick = { ChatStore.setOverride(ctx, null, null) },
             modifier = Modifier.align(Alignment.TopEnd).size(36.dp),
-        ) { Icon(Icons.Default.Refresh, "跟随设置", Modifier.size(20.dp), tint = cs.onSurfaceVariant) }
+        ) { Icon(Icons.Default.Refresh, stringResource(R.string.m_follow_settings), Modifier.size(20.dp), tint = cs.onSurfaceVariant) }
     }
 }
 
@@ -965,7 +1000,7 @@ private fun ModelPage(snap: Snap, cfg: AgentConfig, effort: String, onBack: () -
         scope.launch {
             val r = withContext(Dispatchers.IO) { runCatching { Llm.listModels(cfg) } }
             loading = false
-            r.onSuccess { fetched = it.ids; Prefs.setCachedModels(ctx, cfg.provider, it) }.onFailure { toast(ctx, "获取模型列表失败：${it.message}") }
+            r.onSuccess { fetched = it.ids; Prefs.setCachedModels(ctx, cfg.provider, it) }.onFailure { toast(ctx, ctx.getString(R.string.m_model_fetch_failed, it.message ?: "")) }
         }
     }
     LaunchedEffect(Unit) { if (fetched.isEmpty() && cfg.apiKey.isNotBlank()) refresh() }
@@ -976,19 +1011,19 @@ private fun ModelPage(snap: Snap, cfg: AgentConfig, effort: String, onBack: () -
 
     Column(Modifier.width(290.dp)) {
         Row(Modifier.padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", Modifier.size(20.dp)) }
-            Text("选择模型", style = MaterialTheme.typography.titleSmall, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.m_back), Modifier.size(20.dp)) }
+            Text(stringResource(R.string.m_choose_model), style = MaterialTheme.typography.titleSmall, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
             if (loading) CircularProgressIndicator(Modifier.padding(12.dp).size(18.dp), strokeWidth = 2.dp)
-            else IconButton(onClick = { refresh() }) { Icon(Icons.Default.Refresh, "刷新列表", Modifier.size(20.dp)) }
+            else IconButton(onClick = { refresh() }) { Icon(Icons.Default.Refresh, stringResource(R.string.m_refresh_list), Modifier.size(20.dp)) }
         }
         if (models.size > 8) {
             TextField(
                 query, { query = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                placeholder = { Text("搜索或输入模型名") }, singleLine = true, shape = CircleShape,
+                placeholder = { Text(stringResource(R.string.m_search_or_enter_model)) }, singleLine = true, shape = CircleShape,
                 leadingIcon = { Icon(Icons.Default.Search, null, Modifier.size(20.dp)) },
                 trailingIcon = {
                     val t = query.trim()
-                    if (t.isNotEmpty() && t !in models) TextButton(onClick = { pick(t) }) { Text("使用") }
+                    if (t.isNotEmpty() && t !in models) TextButton(onClick = { pick(t) }) { Text(stringResource(R.string.m_use)) }
                 },
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = cs.surfaceContainerHighest, unfocusedContainerColor = cs.surfaceContainerHighest,
@@ -1001,8 +1036,8 @@ private fun ModelPage(snap: Snap, cfg: AgentConfig, effort: String, onBack: () -
             DropdownMenuItem(
                 text = {
                     Column {
-                        Text("默认", style = MaterialTheme.typography.bodyLarge)
-                        Text("跟随设置 · ${cfg.model.ifBlank { "未设置" }}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        Text(stringResource(R.string.m_default), style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.m_follow_settings_model, cfg.model.ifBlank { stringResource(R.string.m_not_set) }), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                     }
                 },
                 trailingIcon = { if (snap.overrideModel == null) Icon(Icons.Default.Check, null, tint = cs.primary) },
@@ -1015,7 +1050,7 @@ private fun ModelPage(snap: Snap, cfg: AgentConfig, effort: String, onBack: () -
                 text = {
                     Column {
                         Text(m, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (Prefs.isTextOnly(ctx, m)) Text("只看文字，不看截图", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                        if (Prefs.isTextOnly(ctx, m)) Text(stringResource(R.string.m_text_only), style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
                     }
                 },
                 trailingIcon = { if (m == snap.overrideModel) Icon(Icons.Default.Check, null, tint = cs.primary) },
@@ -1073,15 +1108,12 @@ private fun StatusChip(ok: Boolean?, text: String, onClick: () -> Unit) {
 
 // ---- approval mode
 
-private data class ModeInfo(val id: String, val title: String, val desc: String, val icon: ImageVector)
+private data class ModeInfo(val id: String, @StringRes val title: Int, @StringRes val desc: Int, val icon: ImageVector)
 
 private val MODES = listOf(
-    ModeInfo(Prefs.APPROVAL_ASK, "每次询问",
-        "付款、发送、删除等操作，以及会改动系统的 shell 命令，都先在悬浮窗里问你。", Icons.Default.Person),
-    ModeInfo(Prefs.APPROVAL_AUTO, "替我审批",
-        "由 AI 审查员判断：任务要求内的操作自动放行，可疑的直接拒绝；付款等花钱的操作仍然问你。", Icons.Default.Star),
-    ModeInfo(Prefs.APPROVAL_FULL, "完全访问",
-        "不再询问任何操作，包括危险的 shell 命令。只在你完全信任当前任务时使用。", Icons.Default.Warning),
+    ModeInfo(Prefs.APPROVAL_ASK, R.string.m_mode_ask_title, R.string.m_mode_ask_desc, Icons.Default.Person),
+    ModeInfo(Prefs.APPROVAL_AUTO, R.string.m_mode_auto_title, R.string.m_mode_auto_desc, Icons.Default.Star),
+    ModeInfo(Prefs.APPROVAL_FULL, R.string.m_mode_full_title, R.string.m_mode_full_desc, Icons.Default.Warning),
 )
 
 private fun modeInfo(id: String) = MODES.firstOrNull { it.id == id } ?: MODES[0]
@@ -1098,7 +1130,7 @@ private fun ApprovalPill(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
             Row(Modifier.padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(m.icon, null, Modifier.size(16.dp), tint = tint)
                 Spacer(Modifier.width(6.dp))
-                Text(m.title, style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(m.title), style = MaterialTheme.typography.labelLarge)
                 Icon(Icons.Default.ArrowDropDown, null, Modifier.size(20.dp))
             }
         }
@@ -1108,9 +1140,9 @@ private fun ApprovalPill(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
                     leadingIcon = { Icon(mode.icon, null, tint = if (mode.id == Prefs.APPROVAL_FULL) LocalExtraColors.current.warning else MaterialTheme.colorScheme.onSurfaceVariant) },
                     text = {
                         Column(Modifier.width(240.dp).padding(vertical = 6.dp)) {
-                            Text(mode.title, style = MaterialTheme.typography.titleSmall,
+                            Text(stringResource(mode.title), style = MaterialTheme.typography.titleSmall,
                                 color = if (mode.id == m.id) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-                            Text(mode.desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(mode.desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     },
                     onClick = {
@@ -1132,12 +1164,12 @@ private fun FullAccessDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Default.Warning, null, tint = LocalExtraColors.current.warning) },
-        title = { Text("开启完全访问？") },
+        title = { Text(stringResource(R.string.m_full_access_title)) },
         text = {
-            Text("智能体将不再询问就执行付款、发送消息、删除数据和任意 shell 命令。网页或消息里的恶意文字也可能诱导它做出这些操作。\n\n更稳妥的选择是「替我审批」。")
+            Text(stringResource(R.string.m_full_access_text))
         },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("仍然开启", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.m_turn_on_anyway), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.m_cancel)) } },
     )
 }
 
@@ -1152,8 +1184,8 @@ private fun SettingsScreen(shizuku: ShizukuShell.State, cfg: AgentConfig, setCfg
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回") } },
-                title = { Text("设置") },
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.m_back)) } },
+                title = { Text(stringResource(R.string.m_settings)) },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
             )
         },
@@ -1165,7 +1197,7 @@ private fun SettingsScreen(shizuku: ShizukuShell.State, cfg: AgentConfig, setCfg
 
         ModelSection(cfg, setCfg)
 
-        Section("审批模式", "智能体遇到付款、发送、删除等难以撤回的操作时，由谁来批准") {
+        Section(stringResource(R.string.m_approval_mode), stringResource(R.string.m_approval_mode_desc)) {
             MODES.forEach { m ->
                 ModeOption(m, selected = cfg.approvalMode == m.id) {
                     if (m.id == Prefs.APPROVAL_FULL && cfg.approvalMode != Prefs.APPROVAL_FULL) confirmFull = true
@@ -1174,27 +1206,27 @@ private fun SettingsScreen(shizuku: ShizukuShell.State, cfg: AgentConfig, setCfg
             }
         }
 
-        Section("能力", null) {
-            SwitchRow("每一步附带截图", "截图上会标出元素编号。模型需要支持图片输入", cfg.useScreenshot) {
+        Section(stringResource(R.string.m_capabilities), null) {
+            SwitchRow(stringResource(R.string.m_screenshot_each_step), stringResource(R.string.m_screenshot_each_step_desc), cfg.useScreenshot) {
                 setCfg(cfg.copy(useScreenshot = it))
             }
             HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            SwitchRow("允许执行 shell 命令", when (shizuku) {
-                ShizukuShell.State.READY -> "通过 Shizuku 以 adb 权限执行，Shizuku 已授权"
-                ShizukuShell.State.NO_PERMISSION -> "Shizuku 正在运行，但还没有授权（在侧边栏底部点「授权 Shizuku」）"
-                ShizukuShell.State.NOT_RUNNING -> "需要先安装并启动 Shizuku"
-            }, cfg.allowShell) { setCfg(cfg.copy(allowShell = it)) }
+            SwitchRow(stringResource(R.string.m_allow_shell), stringResource(when (shizuku) {
+                ShizukuShell.State.READY -> R.string.m_shell_ready
+                ShizukuShell.State.NO_PERMISSION -> R.string.m_shell_no_permission
+                ShizukuShell.State.NOT_RUNNING -> R.string.m_shell_not_running
+            }), cfg.allowShell) { setCfg(cfg.copy(allowShell = it)) }
             HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            SwitchRow("后台运行（虚拟屏幕）", when {
-                !VirtualScreen.supported() -> "需要 Android 14 或更高版本"
-                shizuku != ShizukuShell.State.READY -> "需要 Shizuku。智能体在看不见的虚拟屏幕上操作，你可以继续用手机"
-                else -> "智能体在看不见的虚拟屏幕上操作，你可以继续用手机；悬浮窗里有小预览"
-            }, cfg.background) { setCfg(cfg.copy(background = it)) }
+            SwitchRow(stringResource(R.string.m_background_mode), stringResource(when {
+                !VirtualScreen.supported() -> R.string.m_background_unsupported
+                shizuku != ShizukuShell.State.READY -> R.string.m_background_needs_shizuku
+                else -> R.string.m_background_desc
+            }), cfg.background) { setCfg(cfg.copy(background = it)) }
             HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("最大步数", style = MaterialTheme.typography.bodyLarge)
-                    Text(if (cfg.maxSteps > 0) "到达后自动停止；点数字可直接输入，0 表示不限" else "不限步数，直到完成或你按停止", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(stringResource(R.string.m_max_steps), style = MaterialTheme.typography.bodyLarge)
+                    Text(stringResource(if (cfg.maxSteps > 0) R.string.m_max_steps_desc else R.string.m_max_steps_unlimited), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Stepper(cfg.maxSteps, 0, step = 5) { setCfg(cfg.copy(maxSteps = it)) }
             }
@@ -1207,7 +1239,7 @@ private fun SettingsScreen(shizuku: ShizukuShell.State, cfg: AgentConfig, setCfg
         UpdateSection()
 
         Text(
-            "屏幕内容（包括截图）会发送给你配置的模型服务。\nChat 兼容 = /chat/completions；Responses = OpenAI /responses。",
+            stringResource(R.string.m_privacy_note),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 8.dp),
         )
@@ -1246,9 +1278,9 @@ private fun ModelSection(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
     var testResult by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
     var testing by remember { mutableStateOf(false) }
 
-    Section("模型服务", null) {
+    Section(stringResource(R.string.m_model_service), null) {
         val providers = listOf(Prefs.PROVIDER_ANTHROPIC to "Claude", Prefs.PROVIDER_DEEPSEEK to "DeepSeek",
-            Prefs.PROVIDER_OPENAI to "Chat 兼容", Prefs.PROVIDER_RESPONSES to "Responses")
+            Prefs.PROVIDER_OPENAI to stringResource(R.string.m_provider_chat), Prefs.PROVIDER_RESPONSES to "Responses")
         // Chips wrap onto a second line on narrow screens (segmented buttons truncated "DeepSeek" at 360dp).
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             providers.forEach { (id, label) ->
@@ -1273,12 +1305,12 @@ private fun ModelSection(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
         }
         if (cfg.provider == Prefs.PROVIDER_DEEPSEEK) {
             Spacer(Modifier.height(8.dp))
-            Text("在 platform.deepseek.com 创建 API Key。deepseek-flash 能看截图；deepseek-v4-pro 只看文字（仍可通过元素列表操作手机）。",
+            Text(stringResource(R.string.m_deepseek_hint),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.height(14.dp))
         OutlinedTextField(cfg.baseUrl, { setCfg(cfg.copy(baseUrl = it)) }, Modifier.fillMaxWidth(),
-            label = { Text("API 地址") }, singleLine = true, shape = MaterialTheme.shapes.medium,
+            label = { Text(stringResource(R.string.m_api_url)) }, singleLine = true, shape = MaterialTheme.shapes.medium,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(cfg.apiKey, { setCfg(cfg.copy(apiKey = it)) }, Modifier.fillMaxWidth(),
@@ -1286,41 +1318,41 @@ private fun ModelSection(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
             leadingIcon = { Icon(Icons.Default.Lock, null) },
             visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(if (showKey) "隐藏" else "显示") } })
+            trailingIcon = { TextButton(onClick = { showKey = !showKey }) { Text(stringResource(if (showKey) R.string.m_hide else R.string.m_show)) } })
         Spacer(Modifier.height(10.dp))
         OutlinedTextField(cfg.model, { setCfg(cfg.copy(model = it)) }, Modifier.fillMaxWidth(),
-            label = { Text("模型") }, singleLine = true, shape = MaterialTheme.shapes.medium,
+            label = { Text(stringResource(R.string.m_model)) }, singleLine = true, shape = MaterialTheme.shapes.medium,
             trailingIcon = {
                 TextButton(enabled = !loadingModels, onClick = {
                     loadingModels = true
                     scope.launch {
                         val r = withContext(Dispatchers.IO) { runCatching { Llm.listModels(cfg) } }
                         loadingModels = false
-                        r.onSuccess { models = it.ids; Prefs.setCachedModels(ctx, cfg.provider, it) }.onFailure { toast(ctx, "获取模型列表失败：${it.message}") }
+                        r.onSuccess { models = it.ids; Prefs.setCachedModels(ctx, cfg.provider, it) }.onFailure { toast(ctx, ctx.getString(R.string.m_model_fetch_failed, it.message ?: "")) }
                     }
-                }) { Text(if (loadingModels) "获取中…" else "选择") }
+                }) { Text(stringResource(if (loadingModels) R.string.m_loading else R.string.m_choose)) }
             })
 
         Spacer(Modifier.height(18.dp))
         val levels = Llm.effortLevels(ctx, cfg.provider, cfg.model)
         val idx = levels.indexOf(Llm.normalizeEffort(cfg.effort.lowercase(), levels)).coerceAtLeast(0)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("推理强度", style = MaterialTheme.typography.bodyLarge)
+            Text(stringResource(R.string.m_reasoning_effort), style = MaterialTheme.typography.bodyLarge)
             Spacer(Modifier.weight(1f))
-            Text(effortName(levels[idx]), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text(effortName(ctx, levels[idx]), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
         }
         Slider(value = idx.toFloat(), onValueChange = { setCfg(cfg.copy(effort = levels[it.toInt()])) },
             valueRange = 0f..(levels.size - 1).toFloat(), steps = levels.size - 2)
         Row(Modifier.fillMaxWidth()) {
             levels.forEachIndexed { i, l ->
-                Text(effortName(l), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
+                Text(effortName(ctx, l), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall,
                     color = if (i == idx) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = when (i) { 0 -> androidx.compose.ui.text.style.TextAlign.Start; levels.size - 1 -> androidx.compose.ui.text.style.TextAlign.End; else -> androidx.compose.ui.text.style.TextAlign.Center })
             }
         }
         if (cfg.provider == Prefs.PROVIDER_DEEPSEEK) {
             Spacer(Modifier.height(4.dp))
-            Text("DeepSeek 只有低 / 高 / 极限三档，默认为高；「不思考」会关闭思考，更快更省。",
+            Text(stringResource(R.string.m_deepseek_effort_hint),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
 
@@ -1330,12 +1362,12 @@ private fun ModelSection(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
                 testing = true; testResult = null
                 scope.launch {
                     testResult = withContext(Dispatchers.IO) {
-                        try { true to "连接成功：" + Llm.create(cfg).complete("Reply with exactly: OK", "ping", null).trim().take(60) }
-                        catch (e: Exception) { false to (e.message ?: "失败") }
+                        try { true to ctx.getString(R.string.m_connected, Llm.create(cfg).complete("Reply with exactly: OK", "ping", null).trim().take(60)) }
+                        catch (e: Exception) { false to (e.message ?: ctx.getString(R.string.m_failed)) }
                     }
                     testing = false
                 }
-            }) { Icon(Icons.Default.Build, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(if (testing) "测试中…" else "测试连接") }
+            }) { Icon(Icons.Default.Build, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(stringResource(if (testing) R.string.m_testing else R.string.m_test_connection)) }
         }
         testResult?.let { (ok, msg) ->
             Spacer(Modifier.height(8.dp))
@@ -1347,7 +1379,7 @@ private fun ModelSection(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
     models?.let { list ->
         AlertDialog(
             onDismissRequest = { models = null },
-            title = { Text("选择模型") },
+            title = { Text(stringResource(R.string.m_choose_model)) },
             text = {
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     itemsIndexed(list) { _, m ->
@@ -1360,7 +1392,7 @@ private fun ModelSection(cfg: AgentConfig, setCfg: (AgentConfig) -> Unit) {
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { models = null }) { Text("关闭") } },
+            confirmButton = { TextButton(onClick = { models = null }) { Text(stringResource(R.string.m_close)) } },
         )
     }
 }
@@ -1385,10 +1417,10 @@ private fun ModeOption(m: ModeInfo, selected: Boolean, onClick: () -> Unit) {
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(m.title, style = MaterialTheme.typography.titleSmall,
+                Text(stringResource(m.title), style = MaterialTheme.typography.titleSmall,
                     color = if (selected) cs.onPrimaryContainer else cs.onSurface)
                 Spacer(Modifier.height(2.dp))
-                Text(m.desc, style = MaterialTheme.typography.bodySmall,
+                Text(stringResource(m.desc), style = MaterialTheme.typography.bodySmall,
                     color = if (selected) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant)
             }
             RadioButton(selected = selected, onClick = onClick)
@@ -1444,26 +1476,26 @@ private fun UpdateSection() {
     val ctx = LocalContext.current
     val st = Updater.state
     var auto by remember { mutableStateOf(Updater.autoCheck(ctx)) }
-    Section("更新", "当前版本 ${Updater.currentVersion(ctx)}") {
+    Section(stringResource(R.string.m_updates), stringResource(R.string.m_current_version, Updater.currentVersion(ctx))) {
         Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text("检查更新", style = MaterialTheme.typography.bodyLarge)
+                Text(stringResource(R.string.m_check_updates), style = MaterialTheme.typography.bodyLarge)
                 Text(when (st) {
-                    Updater.State.Idle -> "从 GitHub 获取最新版本"
-                    Updater.State.Checking -> "正在检查…"
-                    is Updater.State.UpToDate -> "已是最新版本（GitHub 上最新为 ${st.latest}）"
-                    is Updater.State.Available -> "有新版本 ${st.release.version}"
-                    is Updater.State.Downloading -> "正在下载 ${st.release.version}…"
-                    is Updater.State.Installing -> "等待你确认安装"
+                    Updater.State.Idle -> stringResource(R.string.m_update_idle)
+                    Updater.State.Checking -> stringResource(R.string.m_update_checking)
+                    is Updater.State.UpToDate -> stringResource(R.string.m_update_up_to_date, st.latest)
+                    is Updater.State.Available -> stringResource(R.string.m_update_available, st.release.version)
+                    is Updater.State.Downloading -> stringResource(R.string.m_update_downloading, st.release.version)
+                    is Updater.State.Installing -> stringResource(R.string.m_update_installing)
                     is Updater.State.Failed -> st.message
                 }, style = MaterialTheme.typography.bodySmall,
                     color = if (st is Updater.State.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             OutlinedButton(onClick = { Updater.check(ctx) },
-                enabled = st !is Updater.State.Checking && st !is Updater.State.Downloading) { Text("检查") }
+                enabled = st !is Updater.State.Checking && st !is Updater.State.Downloading) { Text(stringResource(R.string.m_check)) }
         }
         HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        SwitchRow("自动检查更新", "每天第一次打开时看看 GitHub 上有没有新版本", auto) { auto = it; Updater.setAutoCheck(ctx, it) }
+        SwitchRow(stringResource(R.string.m_auto_check), stringResource(R.string.m_auto_check_desc), auto) { auto = it; Updater.setAutoCheck(ctx, it) }
     }
 }
 
@@ -1479,10 +1511,10 @@ private fun UpdateDialog() {
             val r = st.release
             AlertDialog(
                 onDismissRequest = { Updater.dismiss() },
-                title = { Text("发现新版本 ${r.version}") },
+                title = { Text(stringResource(R.string.m_update_found, r.version)) },
                 text = {
                     Column {
-                        Text("当前 ${Updater.currentVersion(ctx)} → ${r.version}" + if (r.apkSize > 0) " · ${mb(r.apkSize)}" else "",
+                        Text(stringResource(R.string.m_update_current_to, Updater.currentVersion(ctx), r.version) + if (r.apkSize > 0) " · ${mb(r.apkSize)}" else "",
                             style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
                         if (r.notes.isNotBlank()) {
                             Spacer(Modifier.height(10.dp))
@@ -1493,17 +1525,17 @@ private fun UpdateDialog() {
                         }
                     }
                 },
-                confirmButton = { TextButton(onClick = { Updater.downloadAndInstall(ctx, r) }) { Text("下载并安装") } },
+                confirmButton = { TextButton(onClick = { Updater.downloadAndInstall(ctx, r) }) { Text(stringResource(R.string.m_download_install)) } },
                 dismissButton = {
                     TextButton(onClick = { if (st.auto) Updater.skip(ctx, r) else Updater.dismiss() }) {
-                        Text(if (st.auto) "跳过这个版本" else "以后再说")
+                        Text(stringResource(if (st.auto) R.string.m_skip_version else R.string.m_later))
                     }
                 },
             )
         }
         is Updater.State.Downloading -> AlertDialog(
             onDismissRequest = {},
-            title = { Text("正在下载 ${st.release.version}") },
+            title = { Text(stringResource(R.string.m_downloading_title, st.release.version)) },
             text = {
                 Column {
                     val total = st.total.takeIf { it > 0 }
@@ -1514,26 +1546,26 @@ private fun UpdateDialog() {
                 }
             },
             confirmButton = {},
-            dismissButton = { TextButton(onClick = { Updater.dismiss() }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { Updater.dismiss() }) { Text(stringResource(R.string.m_cancel)) } },
         )
         is Updater.State.Installing -> AlertDialog(
             onDismissRequest = { Updater.dismiss() },
-            title = { Text("安装 ${st.release.version}") },
-            text = { Text("下载完成，校验通过。请在系统弹出的窗口里确认安装；安装后 TapNeko 会重新启动。") },
-            confirmButton = { TextButton(onClick = { Updater.dismiss() }) { Text("好的") } },
+            title = { Text(stringResource(R.string.m_install_title, st.release.version)) },
+            text = { Text(stringResource(R.string.m_install_text)) },
+            confirmButton = { TextButton(onClick = { Updater.dismiss() }) { Text(stringResource(R.string.m_ok)) } },
         )
         is Updater.State.Failed -> if (st.release != null) AlertDialog(
             onDismissRequest = { Updater.dismiss() },
-            title = { Text("更新没有完成") },
-            text = { Text(st.message + "\n\n也可以在浏览器里打开 GitHub 发布页手动下载。") },
-            confirmButton = { TextButton(onClick = { Updater.downloadAndInstall(ctx, st.release) }) { Text("重试") } },
+            title = { Text(stringResource(R.string.m_update_failed_title)) },
+            text = { Text(stringResource(R.string.m_update_failed_text, st.message)) },
+            confirmButton = { TextButton(onClick = { Updater.downloadAndInstall(ctx, st.release) }) { Text(stringResource(R.string.m_retry)) } },
             dismissButton = {
                 Row {
                     TextButton(onClick = {
                         runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(st.release.page))) }
                         Updater.dismiss()
-                    }) { Text("打开发布页") }
-                    TextButton(onClick = { Updater.dismiss() }) { Text("关闭") }
+                    }) { Text(stringResource(R.string.m_open_release_page)) }
+                    TextButton(onClick = { Updater.dismiss() }) { Text(stringResource(R.string.m_close)) }
                 }
             },
         )

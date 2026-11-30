@@ -117,13 +117,14 @@ object Ssh {
      */
     fun importJson(ctx: Context, text: String): ImportResult {
         val root = JSONObject(text)
-        val arr = root.optJSONArray("hosts") ?: throw IllegalArgumentException("文件里没有 hosts 列表")
+        val arr = root.optJSONArray("hosts") ?: throw IllegalArgumentException(Res.str(R.string.ssh_err_no_hosts_list))
         val incoming = (0 until arr.length()).map { SshHost.from(arr.getJSONObject(it)) }
             .map { it.copy(name = it.name.trim(), host = it.host.trim(), user = it.user.trim(),
                 auth = it.auth.takeIf { a -> a in setOf(SshHost.AUTH_PASSWORD, SshHost.AUTH_APP_KEY, SshHost.AUTH_KEY) }
                     ?: SshHost.AUTH_APP_KEY) }
         val bad = incoming.filter { it.name.isBlank() || it.host.isBlank() || it.user.isBlank() || it.port !in 1..65535 }
-        if (bad.isNotEmpty()) throw IllegalArgumentException("有 ${bad.size} 台主机缺少名称、地址或用户名")
+        if (bad.isNotEmpty()) throw IllegalArgumentException(
+            Res.app.resources.getQuantityString(R.plurals.ssh_err_hosts_incomplete, bad.size, bad.size))
         val list = hosts(ctx).toMutableList()
         var added = 0; var updated = 0
         incoming.distinctBy { it.name }.forEach { h ->
@@ -198,8 +199,7 @@ object Ssh {
     // ---------------------------------------------------------------- connecting
 
     class HostKeyChanged(val expected: String, val got: String) : Exception(
-        "主机密钥和之前记住的不一致（之前 $expected，现在 $got）。可能是重装了系统，也可能有人在冒充这台电脑。已拒绝连接。" +
-        "只有用户本人可以在 TapNeko 设置的 SSH 主机里核对并重置指纹；不要自己去重置或绕过，把情况告诉用户并结束。")
+        Res.str(R.string.ssh_err_host_key_changed, expected, got))
 
     /** An open connection. [newHostKey] is set when the host key was seen for the first time (to be pinned). */
     class Conn(val host: SshHost, val session: Session, val newHostKey: String?) {
@@ -235,7 +235,7 @@ object Ssh {
                 jsch.addIdentity("tapneko", prv.toByteArray(), pub.toByteArray(), null)
             }
             SshHost.AUTH_KEY -> {
-                if (h.privateKey.isBlank()) throw IllegalArgumentException("没有填写私钥")
+                if (h.privateKey.isBlank()) throw IllegalArgumentException(Res.str(R.string.ssh_err_no_private_key))
                 jsch.addIdentity("imported", h.privateKey.trim().toByteArray() + '\n'.code.toByte(), null,
                     h.passphrase.takeIf { it.isNotEmpty() }?.toByteArray())
             }
@@ -339,28 +339,28 @@ object Ssh {
         val host: String; val port: Int
         if (t.startsWith("[")) {
             host = t.substringAfter('[').substringBefore(']')
-            port = t.substringAfter("]:", "1080").toIntOrNull() ?: throw IllegalArgumentException("代理端口不对：$p")
+            port = t.substringAfter("]:", "1080").toIntOrNull() ?: throw IllegalArgumentException(Res.str(R.string.ssh_err_proxy_port, p))
         } else if (t.count { it == ':' } == 1) {
             host = t.substringBefore(':')
-            port = t.substringAfter(':').toIntOrNull() ?: throw IllegalArgumentException("代理端口不对：$p")
+            port = t.substringAfter(':').toIntOrNull() ?: throw IllegalArgumentException(Res.str(R.string.ssh_err_proxy_port, p))
         } else { host = t; port = 1080 }
-        if (host.isBlank() || port !in 1..65535) throw IllegalArgumentException("代理地址不对：$p")
+        if (host.isBlank() || port !in 1..65535) throw IllegalArgumentException(Res.str(R.string.ssh_err_proxy_address, p))
         return host to port
     }
 
     private fun explain(e: JSchException, h: SshHost): String {
         val m = e.message ?: e.toString()
         if (e is com.jcraft.jsch.JSchProxyException || m.startsWith("ProxySOCKS5"))
-            return "通过代理 ${h.proxy} 连接失败：" + (if (m.contains("ConnectException") || m.contains("refused", true))
-                "代理没有在运行（确认代理 App 已打开，端口对不对）" else m.substringAfter(": ").ifBlank { m })
+            return Res.str(R.string.ssh_err_via_proxy, h.proxy, if (m.contains("ConnectException") || m.contains("refused", true))
+                Res.str(R.string.ssh_err_proxy_not_running) else m.substringAfter(": ").ifBlank { m })
         return when {
             m.contains("Auth fail", true) || m.contains("Auth cancel", true) ->
-                "认证失败：用户名、密码或密钥不对（用本机密钥时，要先把公钥加进远程电脑的 ~/.ssh/authorized_keys）"
+                Res.str(R.string.ssh_err_auth)
             m.contains("timeout", true) || m.contains("timed out", true) ->
-                "连接超时：检查地址和端口、电脑是否开机、防火墙，以及手机和电脑是否在同一网络（Android 17 还需要允许「本地网络」权限）"
-            m.contains("UnknownHost", true) -> "找不到主机：$m"
-            m.contains("Connection refused", true) -> "连接被拒绝：这台电脑没有在这个端口运行 SSH 服务"
-            m.contains("invalid privatekey", true) -> "私钥格式无法识别（支持 OpenSSH / PEM 格式的 Ed25519、ECDSA、RSA 私钥）"
+                Res.str(R.string.ssh_err_timeout)
+            m.contains("UnknownHost", true) -> Res.str(R.string.ssh_err_unknown_host, m)
+            m.contains("Connection refused", true) -> Res.str(R.string.ssh_err_refused)
+            m.contains("invalid privatekey", true) -> Res.str(R.string.ssh_err_bad_private_key)
             else -> m
         }
     }

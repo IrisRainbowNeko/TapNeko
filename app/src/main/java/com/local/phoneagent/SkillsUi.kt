@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -54,11 +55,12 @@ internal fun SkillsSection() {
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
             val names = withContext(Dispatchers.IO) { uris.mapNotNull { importSkill(ctx, it) } }
-            toast(ctx, if (names.isEmpty()) "没有导入任何技能（文件是空的或无法读取）" else "已导入：" + names.joinToString("、"))
+            toast(ctx, if (names.isEmpty()) ctx.getString(R.string.sk_import_none)
+                else ctx.getString(R.string.sk_imported, names.joinToString(ctx.getString(R.string.sk_list_separator))))
         }
     }
     val on = skills.count { it.enabled }
-    Section("技能", "教智能体怎么做某类事的说明（Markdown）。它会看到已启用技能的名称和简介，需要时再读全文。已启用 $on / ${skills.size} 个") {
+    Section(stringResource(R.string.sk_section_title), stringResource(R.string.sk_section_desc, on, skills.size)) {
         skills.forEachIndexed { i, s ->
             if (i > 0) HorizontalDivider(Modifier.padding(vertical = 2.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth().clickable { editing = s }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -68,35 +70,37 @@ internal fun SkillsSection() {
                             modifier = Modifier.weight(1f, fill = false))
                         if (s.builtin) {
                             Spacer(Modifier.width(6.dp))
-                            Badge(if (s.modified) "内置·已改" else "内置")
+                            Badge(stringResource(if (s.modified) R.string.sk_badge_builtin_modified else R.string.sk_badge_builtin))
                         }
                     }
-                    val sub = listOf(s.description, s.app.takeIf { it.isNotBlank() }?.let { "应用：$it" }).filter { !it.isNullOrBlank() }.joinToString(" · ")
+                    val appLabel = s.app.takeIf { it.isNotBlank() }?.let { stringResource(R.string.sk_app, it) }
+                    val sub = listOf(s.description, appLabel).filter { !it.isNullOrBlank() }.joinToString(" · ")
                     if (sub.isNotEmpty()) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 Switch(checked = s.enabled, onCheckedChange = { Skills.setEnabled(ctx, s.id, it) })
             }
         }
-        if (skills.isEmpty()) Text("还没有技能", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (skills.isEmpty()) Text(stringResource(R.string.sk_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.padding(top = 8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { creating = true }) { Text("新建技能") }
-            OutlinedButton(onClick = { importer.launch(arrayOf("text/markdown", "text/plain", "text/*", "application/octet-stream")) }) { Text("从文件导入") }
+            OutlinedButton(onClick = { creating = true }) { Text(stringResource(R.string.sk_new)) }
+            OutlinedButton(onClick = { importer.launch(arrayOf("text/markdown", "text/plain", "text/*", "application/octet-stream")) }) { Text(stringResource(R.string.sk_import_from_file)) }
         }
         Spacer(Modifier.padding(top = 4.dp))
-        Text("任务完成后，可以在对话里点「存为技能」，让模型把这次的做法总结成技能。",
+        Text(stringResource(R.string.sk_save_hint),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     editing?.let { s ->
         SkillEditor(
-            title = if (s.builtin) "内置技能" else "编辑技能", initial = s,
-            deleteLabel = when { !s.builtin -> "删除"; s.modified -> "恢复默认"; else -> null },
+            title = stringResource(if (s.builtin) R.string.sk_builtin_title else R.string.sk_edit_title), initial = s,
+            deleteLabel = when { !s.builtin -> stringResource(R.string.sk_delete); s.modified -> stringResource(R.string.sk_restore_default); else -> null },
+            deleteIsReset = s.builtin,
             onDelete = { Skills.delete(ctx, s); editing = null },
             onDismiss = { editing = null },
         ) { name, desc, app, body -> Skills.save(ctx, s.id, name, desc, app, body); editing = null }
     }
-    if (creating) SkillEditor("新建技能", null, null, {}, { creating = false }) { name, desc, app, body ->
+    if (creating) SkillEditor(stringResource(R.string.sk_new), null, null, {}, { creating = false }) { name, desc, app, body ->
         Skills.save(ctx, null, name, desc, app, body); creating = false
     }
 }
@@ -104,7 +108,7 @@ internal fun SkillsSection() {
 private fun importSkill(ctx: Context, uri: Uri): String? = runCatching {
     val name = ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
         if (c.moveToFirst()) c.getString(0) else null
-    } ?: uri.lastPathSegment ?: "技能"
+    } ?: uri.lastPathSegment ?: ctx.getString(R.string.sk_default_name)
     val text = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes().take(200_000).toByteArray().decodeToString() } ?: return null
     Skills.import(ctx, text, name)?.name
 }.getOrNull()
@@ -121,6 +125,7 @@ private fun Badge(text: String) {
 @Composable
 internal fun SkillEditor(
     title: String, initial: Skill?, deleteLabel: String?, onDelete: () -> Unit, onDismiss: () -> Unit,
+    deleteIsReset: Boolean = false, // true: [onDelete] restores a built-in skill's default instead of deleting
     onSave: (name: String, desc: String, app: String, body: String) -> Unit,
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
@@ -133,10 +138,10 @@ internal fun SkillEditor(
         title = { Text(title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(name, { name = it }, label = { Text("名称") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(desc, { desc = it }, label = { Text("什么时候用（一句话）") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(app, { app = it }, label = { Text("相关应用（可选）") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(body, { body = it }, label = { Text("内容（Markdown：步骤、注意事项）") },
+                OutlinedTextField(name, { name = it }, label = { Text(stringResource(R.string.sk_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(desc, { desc = it }, label = { Text(stringResource(R.string.sk_when_to_use)) }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(app, { app = it }, label = { Text(stringResource(R.string.sk_related_app)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(body, { body = it }, label = { Text(stringResource(R.string.sk_body)) },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp), textStyle = MaterialTheme.typography.bodyMedium)
                 if (deleteLabel != null) TextButton(onClick = { confirmDelete = true }) {
                     Text(deleteLabel, color = MaterialTheme.colorScheme.error)
@@ -145,16 +150,16 @@ internal fun SkillEditor(
         },
         confirmButton = {
             TextButton(onClick = { onSave(name.trim(), desc.trim(), app.trim(), body.trim()) },
-                enabled = name.isNotBlank() && body.isNotBlank()) { Text("保存") }
+                enabled = name.isNotBlank() && body.isNotBlank()) { Text(stringResource(R.string.sk_save)) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.sk_cancel)) } },
     )
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
-        title = { Text("$deleteLabel「${name.ifBlank { "技能" }}」？") },
-        text = { Text(if (deleteLabel == "删除") "删除后无法恢复。" else "你对这个内置技能的修改会被丢弃。") },
+        title = { Text(stringResource(R.string.sk_confirm_title, deleteLabel ?: "", name.ifBlank { stringResource(R.string.sk_default_name) })) },
+        text = { Text(stringResource(if (deleteIsReset) R.string.sk_reset_discard else R.string.sk_delete_permanent)) },
         confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete() }) { Text(deleteLabel ?: "", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.sk_cancel)) } },
     )
 }
 
@@ -178,7 +183,7 @@ internal class SkillDrafter {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                toast(ctx, "生成技能失败：${e.message ?: e.javaClass.simpleName}")
+                toast(ctx, ctx.getString(R.string.sk_draft_failed, e.message ?: e.javaClass.simpleName))
             } finally {
                 drafting = false
             }
@@ -193,21 +198,21 @@ internal fun SkillDraftDialogs(d: SkillDrafter) {
     val ctx = LocalContext.current
     if (d.drafting) AlertDialog(
         onDismissRequest = {},
-        title = { Text("存为技能") },
+        title = { Text(stringResource(R.string.sk_save_as_skill)) },
         text = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.padding(end = 16.dp))
-                Text("正在让模型总结这次的做法…")
+                Text(stringResource(R.string.sk_drafting))
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = { d.cancel() }) { Text("取消") } },
+        dismissButton = { TextButton(onClick = { d.cancel() }) { Text(stringResource(R.string.sk_cancel)) } },
     )
     d.draft?.let { s ->
-        SkillEditor("检查后保存为技能", s, null, {}, { d.draft = null }) { name, desc, app, body ->
+        SkillEditor(stringResource(R.string.sk_review_title), s, null, {}, { d.draft = null }) { name, desc, app, body ->
             Skills.save(ctx, null, name, desc, app, body)
             d.draft = null
-            toast(ctx, "已保存技能「$name」，可在设置 → 技能里修改")
+            toast(ctx, ctx.getString(R.string.sk_saved, name))
         }
     }
 }

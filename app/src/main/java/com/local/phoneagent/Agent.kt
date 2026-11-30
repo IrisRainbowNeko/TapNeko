@@ -114,14 +114,15 @@ class Agent(
 
     private fun secs(ms: Long) = String.format(Locale.ROOT, "%.1f", ms / 1000.0)
 
-    fun finish(success: Boolean, message: String) {
+    /** [stopped]: whether a failure counts as stopped; null = guess from a (Chinese) [message]. */
+    fun finish(success: Boolean, message: String, stopped: Boolean? = null) {
         if (isFinished) return
         if (requests > 0) {
             val u = usageTotal
-            log("📊 合计：$requests 次请求，输入 ${u.input}（缓存 ${pct(u.cached, u.input)}），输出 ${u.output}（推理 ${u.reasoning}），" +
-                    "用时 ${secs(android.os.SystemClock.elapsedRealtime() - startedAt)} 秒")
+            log(Res.str(R.string.ag_log_total, requests, u.input, pct(u.cached, u.input), u.output, u.reasoning,
+                    secs(android.os.SystemClock.elapsedRealtime() - startedAt)))
         }
-        status = if (success) Status.DONE else if (message.startsWith("用户") || message.contains("停止")) Status.STOPPED else Status.FAILED
+        status = if (success) Status.DONE else if (stopped ?: (message.startsWith("用户") || message.contains("停止"))) Status.STOPPED else Status.FAILED
         resultMessage = message
         turn.result = message
         turn.status = when (status) { Status.DONE -> ChatTurn.DONE; Status.STOPPED -> ChatTurn.STOPPED; else -> ChatTurn.FAILED }
@@ -148,38 +149,39 @@ class Agent(
         val client = try {
             Llm.create(config)
         } catch (e: LlmException) {
-            log("✗ ${e.message}"); finish(false, e.message ?: "配置错误"); return
+            log("✗ ${e.message}"); finish(false, e.message ?: Res.str(R.string.ag_err_config)); return
         }
-        log("▶ 任务：$task")
-        log("模型：${config.model}（${config.provider}${if (config.effort.isNotBlank()) "，" + config.effort else ""}）")
+        log(Res.str(R.string.ag_log_task, task))
+        log(if (config.effort.isNotBlank()) Res.str(R.string.ag_log_model_effort, config.model, config.provider, config.effort)
+            else Res.str(R.string.ag_log_model, config.model, config.provider))
         shellEnabled = config.allowShell && ShizukuShell.state() == ShizukuShell.State.READY
-        log(if (shellEnabled) "Shizuku：可用" else "Shizuku：未启用")
+        log(Res.str(if (shellEnabled) R.string.ag_log_shizuku_on else R.string.ag_log_shizuku_off))
         sshHosts = Ssh.hosts(svc).filter { it.name.isNotBlank() && it.host.isNotBlank() && it.user.isNotBlank() }
             .let { l -> val order = Ssh.groups(svc, l).map { it.name }; l.sortedBy { if (it.group.isBlank()) -1 else order.indexOf(it.group) } }
-        if (sshHosts.isNotEmpty()) log("SSH 主机：" + sshHosts.joinToString("、") { "${it.name}（${it.label}）" })
+        if (sshHosts.isNotEmpty()) log(Res.str(R.string.ag_log_ssh_hosts, sshHosts.joinToString(Res.str(R.string.ag_list_sep)) { Res.str(R.string.ag_name_with_label, it.name, it.label) }))
         if (config.background) {
             val why = svc.enterBackground()
-            if (why == null) log("🖥 后台运行：虚拟屏幕 #${VirtualScreen.displayId}")
+            if (why == null) log(Res.str(R.string.ag_log_bg_on, VirtualScreen.displayId))
             else {
-                log("🖥 无法后台运行（$why），改在前台操作")
+                log(Res.str(R.string.ag_log_bg_failed, why))
                 svc.onMain { svc.overlay.setBackground(false) }
-                event("info", 0, "无法后台运行，改在前台操作", why)
+                event("info", 0, Res.str(R.string.ag_event_bg_failed), why)
             }
         }
         val background = svc.background
 
         // Text-only models (e.g. deepseek-v4-pro) silently ignore images: don't send any, and say so.
         val vision = !Prefs.isTextOnly(svc, config.model)
-        if (!vision) log("👁 ${config.model} 不支持图片输入：只发送元素列表，不发截图")
+        if (!vision) log(Res.str(R.string.ag_log_no_vision, config.model))
         val attachments = if (vision) turn.images.mapNotNull { ChatStore.base64(it) } else emptyList()
         if (turn.images.isNotEmpty()) {
-            if (vision) log("🖼 附图 ${attachments.size} 张")
-            else event("info", 0, "${config.model} 不支持图片，附图没有发送给模型", "换成支持图片的模型（如 deepseek-flash）再试")
+            if (vision) log(Res.app.resources.getQuantityString(R.plurals.ag_log_attached_images, attachments.size, attachments.size))
+            else event("info", 0, Res.str(R.string.ag_event_images_not_sent, config.model), Res.str(R.string.ag_event_images_not_sent_hint))
         }
-        if (history.isNotEmpty()) log("💬 第 ${history.size + 1} 轮对话")
+        if (history.isNotEmpty()) log(Res.str(R.string.ag_log_chat_round, history.size + 1))
 
         val skills = Skills.enabled(svc)
-        if (skills.isNotEmpty()) log("技能：" + skills.joinToString("、") { it.name })
+        if (skills.isNotEmpty()) log(Res.str(R.string.ag_log_skills, skills.joinToString(Res.str(R.string.ag_list_sep)) { it.name }))
         // show_chat/hide_chat only make sense on the user's screen; the background screen never covers the chat.
         val tools = PhoneTools.defs(shellEnabled, sshHosts.map { it.name }, chat = !background, skills = skills.isNotEmpty())
         val system = systemPrompt(config.provider, shellEnabled, sshHosts, background, skills)
@@ -216,8 +218,8 @@ class Agent(
                 segmentSteps = 0
                 session = client.session(system, tools)
                 pendingResults = emptyList() // results of the last turn are in actionLog
-                log("🗜 上下文已压缩，开始第 $segment 段对话")
-                event("info", step, "上下文已压缩，开始第 $segment 段")
+                log(Res.str(R.string.ag_log_compacted, segment))
+                event("info", step, Res.str(R.string.ag_event_compacted, segment))
             }
 
             val tObserve = android.os.SystemClock.elapsedRealtime()
@@ -225,7 +227,7 @@ class Agent(
                 step++
                 curStep = step
                 if (!sameScreen) {
-                    setOverlay("第 $step 步：观察屏幕…")
+                    setOverlay(Res.str(R.string.ag_status_observing, step))
                     svc.waitForIdle()
                 }
             }
@@ -260,7 +262,7 @@ class Agent(
             lastScreenSig = sig
 
             // ---- ask the model
-            setOverlay("第 $step 步：思考中…（${state.appLabel}）")
+            setOverlay(Res.str(R.string.ag_status_thinking, step, state.appLabel))
             val (obs, brief) = if (reuseScreen) {
                 val t = "Done. The screen is exactly the same as last turn (still step $step); call the next action tool now."
                 t to t
@@ -276,9 +278,9 @@ class Agent(
                 }
             } catch (e: LlmException) {
                 errors++
-                log("✗ 模型调用失败：${e.message}")
-                event("error", step, "模型调用失败", e.message, ok = false)
-                if (errors >= 3) { finish(false, "模型连续调用失败：${e.message}"); return }
+                log(Res.str(R.string.ag_log_model_failed, e.message ?: ""))
+                event("error", step, Res.str(R.string.ag_event_model_failed), e.message, ok = false)
+                if (errors >= 3) { finish(false, Res.str(R.string.ag_finish_model_failed, e.message ?: "")); return }
                 if (!reuseScreen) step-- // nothing was sent into the history; retry this step
                 delay(2000); continue
             }
@@ -300,10 +302,10 @@ class Agent(
                 pendingResults = emptyList()
                 lastTurnChangedUi = false
                 if (silentTurns >= 2 && thought.isNotEmpty()) {
-                    log("✔ 完成：${thought.take(200)}")
+                    log(Res.str(R.string.ag_log_done, thought.take(200)))
                     finish(true, thought); return
                 }
-                if (silentTurns >= 3) { finish(false, "模型连续多轮没有调用工具"); return }
+                if (silentTurns >= 3) { finish(false, Res.str(R.string.ag_finish_no_tool)); return }
                 nudge = "You did not call any tool last turn. If the task is complete, call done with the full result in message; " +
                         "otherwise call an action tool to continue."
                 continue
@@ -318,19 +320,19 @@ class Agent(
                     results += ToolResult(call.id, "Not run: the task has already ended.", true); continue
                 }
                 if (call.error != null) {
-                    log("#$step ✗ ${call.name}：${call.error}")
+                    log(Res.str(R.string.ag_log_call_error, step, call.name, call.error))
                     results += ToolResult(call.id, call.error, true); continue
                 }
                 if (screenChanged && call.name in PhoneTools.UI_ACTIONS) {
                     val msg = if (call.name == "done") "Not run: look at the result of the earlier actions first, and call done once you have confirmed the task is complete."
                     else "Not run: an earlier action in this turn may have changed the screen. Decide again from the new screen."
-                    log("#$step ⏭ 跳过 ${call.name}")
+                    log(Res.str(R.string.ag_log_skipped, step, call.name))
                     results += ToolResult(call.id, msg, true); continue
                 }
                 val desc = describe(call, state)
                 if (call.name != "update_plan") {
                     log("#$step → $desc")
-                    setOverlay("第 $step 步：${thought.lineSequence().firstOrNull()?.take(80) ?: ""}\n→ $desc")
+                    setOverlay(Res.str(R.string.ag_status_action, step, thought.lineSequence().firstOrNull()?.take(80) ?: "", desc))
                 }
                 val (out, isError) = try {
                     execute(call, state, desc)
@@ -354,14 +356,14 @@ class Agent(
             pendingResults = results
             val tEnd = android.os.SystemClock.elapsedRealtime()
             val u = turn.usage
-            log("#$step 📊 " + (if (u != null) "输入 ${u.input}（缓存 ${pct(u.cached, u.input)}） 输出 ${u.output}（推理 ${u.reasoning}） · " else "") +
-                    "观察 ${secs(tModel - tObserve)}s 模型 ${secs(tAct - tModel)}s 动作 ${secs(tEnd - tAct)}s")
+            log("#$step 📊 " + (if (u != null) Res.str(R.string.ag_log_step_usage, u.input, pct(u.cached, u.input), u.output, u.reasoning) else "") +
+                    Res.str(R.string.ag_log_step_times, secs(tModel - tObserve), secs(tAct - tModel), secs(tEnd - tAct)))
             lastTurnChangedUi = screenChanged || turn.calls.any { it.name == "input" }
             planOnlyTurns = if (turn.calls.all { it.name in PhoneTools.NO_SCREEN }) planOnlyTurns + 1 else 0
             sshOnlyTurn = turn.calls.any { it.name == "ssh" } && turn.calls.all { it.name in setOf("ssh", "update_plan") }
         }
-        finish(false, "已达到最大步数（${config.maxSteps}），任务未完成")
-        log("■ 已达到最大步数")
+        finish(false, Res.str(R.string.ag_finish_max_steps, config.maxSteps))
+        log(Res.str(R.string.ag_log_max_steps))
     }
 
     private fun pct(part: Int, whole: Int) = if (whole <= 0) "0%" else "${part * 100 / whole}%"
@@ -435,6 +437,15 @@ class Agent(
         }
     }
 
+    /** The language of [text] when it is clear from the script alone (null when unsure, e.g. French vs English). */
+    private fun taskLanguage(text: String): String? = when {
+        text.any { it in '\u3040'..'\u30ff' } -> "Japanese"
+        text.any { it in '\uac00'..'\ud7af' } -> "Korean"
+        text.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN } -> "Chinese"
+        text.any { it.isLetter() } && text.all { it.code < 128 } -> "English"
+        else -> null
+    }
+
     private fun buildObservation(
         step: Int, segment: Int, segmentStart: Boolean, s: ScreenState, shotNote: String, warnings: List<String>,
     ): Pair<String, String> {
@@ -443,6 +454,8 @@ class Agent(
             if (history.isNotEmpty()) append(historySection())
             append(if (history.isEmpty()) "# User's task\n" else "# User's task (the new message this turn)\n").append(task).append("\n")
             if (turn.images.isNotEmpty()) append("(The user attached ${turn.images.size} image(s) to this message, sent as a separate image message; they are not the current screen.)\n")
+            // Models drift to the language of the screen (or the phone); name the reply language explicitly.
+            taskLanguage(task)?.let { append("(The user wrote in $it: write the done message and any ask_user question and options in $it, even if the screen is in another language.)\n") }
             append("\n")
             if (segment > 1) {
                 append("# Progress so far (the conversation was compacted to save context; these are the actions already taken)\n")
@@ -493,36 +506,38 @@ class Agent(
         val a = c.args
         fun el(): String {
             val i = a.optInt("index", -1)
-            val e = s.elements[i] ?: return "[$i]（不存在）"
+            val e = s.elements[i] ?: return Res.str(R.string.ag_desc_missing, i)
             return "[$i] ${e.className}" + if (e.label.isNotEmpty()) " \"${e.label}\"" else ""
         }
         return when (c.name) {
-            "tap" -> "点击 ${el()}"
-            "tap_xy" -> "点击坐标 (${a.optInt("x")},${a.optInt("y")})"
-            "long_press" -> if (a.has("index")) "长按 ${el()}" else "长按坐标 (${a.optInt("x")},${a.optInt("y")})"
-            "input" -> "输入「${a.optString("text")}」" + (if (a.has("index")) " 到 ${el()}" else "") +
-                    (if (a.optBoolean("submit")) " 并回车" else "")
-            "scroll" -> "滚动查看${DIR_CN[a.optString("direction")] ?: a.optString("direction")}方内容" +
-                    (if (a.has("index")) " 于 ${el()}" else "")
-            "swipe" -> "滑动 (${a.optInt("x1")},${a.optInt("y1")})→(${a.optInt("x2")},${a.optInt("y2")})"
-            "system_button" -> BUTTON_CN[a.optString("button")] ?: "系统按键 ${a.optString("button")}"
-            "open_app" -> "打开应用「${a.optString("app")}」"
-            "drag" -> "拖动 ${point(a, "from", s)} → ${point(a, "to", s)}"
-            "scroll_to" -> "滚动查找「${a.optString("text")}」"
-            "wait_for" -> if (a.optBoolean("gone")) "等待「${a.optString("text")}」消失" else "等待「${a.optString("text")}」出现"
-            "open_link" -> "打开链接 ${a.optString("url")}"
-            "open_settings" -> "打开设置页「${a.optString("page")}」" + a.optString("package").let { if (it.isNotBlank()) "（$it）" else "" }
-            "list_apps" -> "查看已安装的应用" + a.optString("query").let { if (it.isNotBlank()) "（$it）" else "" }
-            "use_skill" -> "查看技能「${a.optString("name")}」"
-            "show_chat" -> "回到 TapNeko 对话页"
-            "hide_chat" -> "切到手机屏幕"
-            "wait" -> "等待 ${a.optDouble("seconds", 2.0)} 秒"
-            "update_plan" -> "更新计划"
-            "ask_user" -> "询问用户：${a.optString("question")}"
-            "shell" -> "执行命令 `${a.optString("command")}`"
-            "ssh" -> "在「${a.optString("host")}」上执行 `${a.optString("command")}`"
-            "done" -> "结束：${a.optString("message").take(100)}"
-            else -> "未知工具 ${c.name}"
+            "tap" -> Res.str(R.string.ag_desc_tap, el())
+            "tap_xy" -> Res.str(R.string.ag_desc_tap_xy, a.optInt("x"), a.optInt("y"))
+            "long_press" -> if (a.has("index")) Res.str(R.string.ag_desc_long_press, el())
+                else Res.str(R.string.ag_desc_long_press_xy, a.optInt("x"), a.optInt("y"))
+            "input" -> Res.str(R.string.ag_desc_input, a.optString("text")) + (if (a.has("index")) Res.str(R.string.ag_desc_input_into, el()) else "") +
+                    (if (a.optBoolean("submit")) Res.str(R.string.ag_desc_input_submit) else "")
+            "scroll" -> (DIR_CN[a.optString("direction")]?.let { Res.str(it) } ?: Res.str(R.string.ag_desc_scroll_other, a.optString("direction"))) +
+                    (if (a.has("index")) Res.str(R.string.ag_desc_in_element, el()) else "")
+            "swipe" -> Res.str(R.string.ag_desc_swipe, a.optInt("x1"), a.optInt("y1"), a.optInt("x2"), a.optInt("y2"))
+            "system_button" -> BUTTON_CN[a.optString("button")]?.let { Res.str(it) } ?: Res.str(R.string.ag_desc_system_button, a.optString("button"))
+            "open_app" -> Res.str(R.string.ag_desc_open_app, a.optString("app"))
+            "drag" -> Res.str(R.string.ag_desc_drag, point(a, "from", s), point(a, "to", s))
+            "scroll_to" -> Res.str(R.string.ag_desc_scroll_to, a.optString("text"))
+            "wait_for" -> Res.str(if (a.optBoolean("gone")) R.string.ag_desc_wait_gone else R.string.ag_desc_wait_appear, a.optString("text"))
+            "open_link" -> Res.str(R.string.ag_desc_open_link, a.optString("url"))
+            "open_settings" -> Res.str(R.string.ag_desc_open_settings, a.optString("page")) +
+                    a.optString("package").let { if (it.isNotBlank()) Res.str(R.string.ag_paren_suffix, it) else "" }
+            "list_apps" -> Res.str(R.string.ag_desc_list_apps) + a.optString("query").let { if (it.isNotBlank()) Res.str(R.string.ag_paren_suffix, it) else "" }
+            "use_skill" -> Res.str(R.string.ag_desc_use_skill, a.optString("name"))
+            "show_chat" -> Res.str(R.string.ag_desc_show_chat)
+            "hide_chat" -> Res.str(R.string.ag_desc_hide_chat)
+            "wait" -> Res.str(R.string.ag_desc_wait, a.optDouble("seconds", 2.0).toString())
+            "update_plan" -> Res.str(R.string.ag_desc_update_plan)
+            "ask_user" -> Res.str(R.string.ag_desc_ask_user, a.optString("question"))
+            "shell" -> Res.str(R.string.ag_desc_shell, a.optString("command"))
+            "ssh" -> Res.str(R.string.ag_desc_ssh, a.optString("host"), a.optString("command"))
+            "done" -> Res.str(R.string.ag_desc_done, a.optString("message").take(100))
+            else -> Res.str(R.string.ag_desc_unknown, c.name)
         }
     }
 
@@ -682,7 +697,7 @@ class Agent(
             }
             "wait" -> { delay((a.optDouble("seconds", 2.0).coerceIn(0.5, 15.0) * 1000).toLong()); "Waited" to false }
             "update_plan" -> updatePlan(a) to false
-            "ask_user" -> askUser(a.optString("question").ifBlank { "需要你的帮助" }, parseOptions(a)) to false
+            "ask_user" -> askUser(a.optString("question").ifBlank { Res.str(R.string.ag_default_question) }, parseOptions(a)) to false
             "shell" -> runShell(a.optString("command").trim())
             "ssh" -> runSsh(a).let { (out, err) ->
                 // The prompt alone rarely gets the model to leave the app first; remind it once, right when it matters.
@@ -695,8 +710,8 @@ class Agent(
             }
             "done" -> {
                 val ok = a.optBoolean("success", true)
-                val msg = a.optString("message").ifBlank { if (ok) "任务完成" else "任务未完成" }
-                log(if (ok) "✔ 完成：$msg" else "✗ 结束：$msg")
+                val msg = a.optString("message").ifBlank { Res.str(if (ok) R.string.ag_task_done else R.string.ag_task_not_done) }
+                log(Res.str(if (ok) R.string.ag_log_done else R.string.ag_log_ended, msg))
                 finish(ok, msg)
                 "Finished" to false
             }
@@ -715,21 +730,21 @@ class Agent(
                 val r = review(desc, modelDesc, why, details, app)
                 when (r?.first) {
                     "allow" -> {
-                        log("🤖 审查员已批准：$desc（${r.second}）")
-                        event("approval", curStep, "审查员已批准：$desc", r.second); return null
+                        log(Res.str(R.string.ag_log_reviewer_allowed, desc, r.second))
+                        event("approval", curStep, Res.str(R.string.ag_event_reviewer_allowed, desc), r.second); return null
                     }
                     "deny" -> {
-                        log("🤖 审查员拒绝：$desc（${r.second}）")
-                        event("approval", curStep, "审查员拒绝：$desc", r.second, ok = false)
+                        log(Res.str(R.string.ag_log_reviewer_denied, desc, r.second))
+                        event("approval", curStep, Res.str(R.string.ag_event_reviewer_denied, desc), r.second, ok = false)
                         return "The reviewer denied this action (not run): ${r.second}. Do not try to get around it another way; " +
                                 "if the task really needs it, explain to the user with ask_user, or finish with done and say why."
                     }
-                    else -> log(if (r == null) "🤖 审查失败，改为询问用户" else "🤖 审查员要求你确认：${r.second}")
+                    else -> log(if (r == null) Res.str(R.string.ag_log_review_failed_ask) else Res.str(R.string.ag_log_reviewer_asks, r.second))
                 }
             }
         }
         val ok = confirm(desc)
-        event("approval", curStep, if (ok) "你已允许：$desc" else "你拒绝了：$desc", ok = ok)
+        event("approval", curStep, Res.str(if (ok) R.string.ag_event_you_allowed else R.string.ag_event_you_denied, desc), ok = ok)
         return if (ok) null
         else "The user rejected this action (not run). Do not try the same action again; if the task cannot continue without it, say so with done."
     }
@@ -737,7 +752,7 @@ class Agent(
     /** "Approve for me": asks the reviewer model. Returns (allow|deny|ask_user, reason), or null on failure. */
     private suspend fun review(desc: String, modelDesc: String, why: String, details: String, app: String): Pair<String, String>? {
         val client = reviewer ?: return null
-        setOverlay("🤖 审查中：$desc")
+        setOverlay(Res.str(R.string.ag_status_reviewing, desc))
         val prompt = buildString {
             append("# User's task\n").append(task).append("\n\n")
             if (plan.isNotEmpty()) append("# Agent's plan\n").append(plan.mapIndexed { i, p -> "${i + 1}. $p" }.joinToString("\n")).append("\n\n")
@@ -750,35 +765,35 @@ class Agent(
             val raw = withContext(Dispatchers.IO) { client.complete(REVIEW_PROMPT, prompt, null) }
             val json = Regex("\\{[\\s\\S]*\\}").find(raw)?.value?.let { JSONObject(it) } ?: return null
             val d = json.optString("decision").lowercase()
-            if (d !in setOf("allow", "deny", "ask_user")) null else d to json.optString("reason").ifBlank { "无" }
+            if (d !in setOf("allow", "deny", "ask_user")) null else d to json.optString("reason").ifBlank { Res.str(R.string.ag_review_no_reason) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            log("✗ 审查失败：${e.message}")
+            log(Res.str(R.string.ag_log_review_failed, e.message ?: ""))
             null
         }
     }
 
     private suspend fun confirm(desc: String): Boolean {
-        log("⚠ 等待用户确认：$desc")
+        log(Res.str(R.string.ag_log_waiting_confirm, desc))
         val ok = withTimeoutOrNull(180_000) {
             svc.onMainSuspend { svc.overlay.askConfirm(desc) }.await()
         } ?: false
-        if (!ok) svc.onMain { svc.overlay.resetButtons() } else log("✓ 用户已允许")
+        if (!ok) svc.onMain { svc.overlay.resetButtons() } else log(Res.str(R.string.ag_log_user_allowed))
         return ok
     }
 
     private fun updatePlan(a: JSONObject): String {
         a.optJSONArray("plan")?.let { arr ->
             plan = (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }.take(20)
-            log("📋 计划：" + plan.mapIndexed { i, p -> "${i + 1}.$p" }.joinToString(" "))
+            log(Res.str(R.string.ag_log_plan, plan.mapIndexed { i, p -> "${i + 1}.$p" }.joinToString(" ")))
         }
         if (a.has("current")) planCurrent = a.optInt("current", planCurrent)
         if (a.has("notes")) {
             notes = a.optString("notes").take(3000)
-            if (notes.isNotBlank()) log("📝 笔记：${notes.take(200)}")
+            if (notes.isNotBlank()) log(Res.str(R.string.ag_log_notes, notes.take(200)))
         }
-        if (planCurrent > 0 && planCurrent <= plan.size) log("▶ 当前子目标 $planCurrent：${plan[planCurrent - 1]}")
+        if (planCurrent > 0 && planCurrent <= plan.size) log(Res.str(R.string.ag_log_current_goal, planCurrent, plan[planCurrent - 1]))
         return "Plan updated"
     }
 
@@ -786,14 +801,14 @@ class Agent(
         if (!shellEnabled) return "shell is unavailable (Shizuku is not enabled); use the UI instead." to true
         if (cmd.isEmpty()) return "command is empty" to true
         selfHarm(cmd)?.let { why ->
-            log("⛔ 已拦截 shell 命令（会断开 TapNeko 的无障碍服务）：$cmd")
+            log(Res.str(R.string.ag_log_shell_blocked, cmd))
             return why to true
         }
         val readOnly = SAFE_SHELL.matches(cmd) && !DANGEROUS_SHELL.containsMatchIn(cmd)
         if (!readOnly) {
             val why = if (DANGEROUS_SHELL.containsMatchIn(cmd)) "dangerous command (delete/uninstall/reboot/security settings, etc.)"
                 else "shell command that changes system state"
-            gate("执行 shell 命令：\n$cmd", "shell `$cmd`", why, "Command: $cmd", "(shell)")?.let { return it to true }
+            gate(Res.str(R.string.ag_confirm_shell, cmd), "shell `$cmd`", why, "Command: $cmd", "(shell)")?.let { return it to true }
         }
         val out = ShizukuShell.exec(svc, cmd)
         val text = if (out.length > 3000) out.take(3000) + "\n…(truncated)" else out
@@ -812,7 +827,7 @@ class Agent(
                 SSH_SECRETS.containsMatchIn(cmd) -> "reads or changes key, token or other credential files"
                 else -> "changes the remote computer (not a read-only query)"
             }
-            gate("在「${h.name}」上执行：\n$cmd", "ssh ${h.name} `$cmd`", why, "Host: ${h.name} (${h.label})\nCommand: $cmd", "(SSH remote computer)")
+            gate(Res.str(R.string.ag_confirm_ssh, h.name, cmd), "ssh ${h.name} `$cmd`", why, "Host: ${h.name} (${h.label})\nCommand: $cmd", "(SSH remote computer)")
                 ?.let { return it to true }
         }
         val conn = try {
@@ -829,7 +844,7 @@ class Agent(
             return "SSH connection to \"${h.name}\" failed: ${e.message}$raw" to true
         }
         val timeout = a.optInt("timeout", 60).coerceIn(1, 600)
-        setOverlay("第 $curStep 步：在「${h.name}」上执行命令…\n$ ${cmd.take(120)}")
+        setOverlay(Res.str(R.string.ag_status_ssh_running, curStep, h.name, cmd.take(120)))
         val r = try {
             Ssh.exec(conn, cmd, timeout * 1000L)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -865,18 +880,18 @@ class Agent(
         sshConns[h.id]?.takeIf { it.connected }?.let { return it }
         if (Ssh.needsLocalNetwork(svc, h)) throw Exception("\"${h.name}\" is on the local network (${h.host}) and TapNeko does not have " +
             "the local network permission yet, so Android 17 blocks the connection. Ask the user to open this host in TapNeko's " +
-            "settings (SSH 主机), tap 测试连接 (Test connection) and allow the permission, then try again.")
-        setOverlay("第 $curStep 步：连接「${h.name}」（${h.label}）…")
+            "settings (\"" + Res.str(R.string.ssh_section_title) + "\"), tap \"" + Res.str(R.string.ssh_test_connection) + "\" and allow the permission, then try again.")
+        setOverlay(Res.str(R.string.ag_status_ssh_connecting, curStep, h.name, h.label))
         val c = withContext(Dispatchers.IO) { Ssh.connect(svc, h) }
         sshConns[h.id] = c
         c.newHostKey?.let { key ->
             // Trust on first use: remember the key so a different one is refused next time.
             Ssh.hosts(svc).firstOrNull { it.id == h.id }?.let { Ssh.upsert(svc, it.copy(hostKey = key)) }
             sshHosts = sshHosts.map { if (it.id == h.id) it.copy(hostKey = key) else it }
-            log("🔑 首次连接「${h.name}」，已记住主机指纹 ${Ssh.fingerprint(key)}")
-            event("info", curStep, "首次连接「${h.name}」，已记住它的主机指纹", Ssh.fingerprint(key))
+            log(Res.str(R.string.ag_log_ssh_first, h.name, Ssh.fingerprint(key)))
+            event("info", curStep, Res.str(R.string.ag_event_ssh_first, h.name), Ssh.fingerprint(key))
         }
-        log("🔌 已连接「${h.name}」（${h.label}）")
+        log(Res.str(R.string.ag_log_ssh_connected, h.name, h.label))
         return c
     }
 
@@ -897,7 +912,7 @@ class Agent(
         if (match == null) return (err ?: "App not found") to true
         // An app can only be on one screen: launching it here would pull it away from the user.
         if (svc.background && VirtualScreen.inUseOnMainScreen(svc, match.pkg)) {
-            if (!confirm("「${match.label}」正在你的屏幕上打开着，要把它移到后台屏幕吗？（会从你的屏幕上消失）")) {
+            if (!confirm(Res.str(R.string.ag_confirm_move_app, match.label))) {
                 return "${match.display} is open on the user's screen and the user declined to move it to the background screen. " +
                         "Do the task without it, or ask the user with ask_user." to true
             }
@@ -929,7 +944,7 @@ class Agent(
                         ". It is on screen now; use the indexes from the next element list. Matching lines:\n" + found.joinToString("\n")) to false
             }
             if (i == max) break
-            setOverlay("第 $curStep 步：滚动查找「${text.take(20)}」…（${i + 1}）")
+            setOverlay(Res.str(R.string.ag_status_scroll_find, curStep, text.take(20), i + 1))
             val before = st.description
             doScroll(direction, target).let { (out, err) -> if (err) return out to true }
             svc.waitForIdle(300, 1500)
@@ -954,7 +969,7 @@ class Agent(
             if (!gone && found.isNotEmpty()) return "\"$text\" is on screen. Matching lines:\n" + found.joinToString("\n") to false
             if (gone && found.isEmpty()) return "\"$text\" is gone from the screen." to false
             if (android.os.SystemClock.elapsedRealtime() >= deadline) break
-            setOverlay("第 $curStep 步：等待「${text.take(20)}」${if (gone) "消失" else "出现"}…")
+            setOverlay(Res.str(if (gone) R.string.ag_status_wait_gone else R.string.ag_status_wait_appear, curStep, text.take(20)))
         }
         return (if (gone) "\"$text\" is still on screen after ${timeoutS.toInt()}s." else "\"$text\" did not appear within ${timeoutS.toInt()}s.") to true
     }
@@ -1076,8 +1091,8 @@ class Agent(
         questionOptions = options
         status = Status.WAITING_USER
         turn.status = ChatTurn.WAITING
-        event("ask", curStep, q, options.takeIf { it.isNotEmpty() }?.joinToString(" / ", prefix = "选项："))
-        log("❓ 等待用户回复：$q" + if (options.isNotEmpty()) "（选项：${options.joinToString(" / ")}）" else "")
+        event("ask", curStep, q, options.takeIf { it.isNotEmpty() }?.let { Res.str(R.string.ag_event_options, it.joinToString(" / ")) })
+        log(if (options.isNotEmpty()) Res.str(R.string.ag_log_waiting_reply_options, q, options.joinToString(" / ")) else Res.str(R.string.ag_log_waiting_reply, q))
         svc.onMain {
             svc.overlay.showQuestion(q, options, onPick = { provideReply(it) }, onReply = { svc.openReplyScreen() })
         }
@@ -1090,7 +1105,7 @@ class Agent(
             AgentBus.notifyChanged()
         }
         svc.onMain { svc.overlay.resetButtons() }
-        log("💬 用户回复：$answer")
+        log(Res.str(R.string.ag_log_user_replied, answer))
         event("reply", curStep, answer)
         delay(1000) // reply screen goes to background
         return "User replied: $answer"
@@ -1228,8 +1243,11 @@ Output only one JSON object: {"decision":"allow|deny|ask_user","reason":"one sen
                     "(sort|tree)\\b[^|&]*\\s(-o|--output)\\b|dmesg\\s+-[cCD]|journalctl\\b[^|&]*--(vacuum|rotate|flush|relinquish)"
         )
 
-        private val DIR_CN = mapOf("down" to "下", "up" to "上", "left" to "左", "right" to "右")
-        private val BUTTON_CN = mapOf("back" to "返回", "home" to "回到桌面", "recents" to "打开最近任务", "notifications" to "下拉通知栏")
+        /** Scroll directions → UI descriptions (the keys are also the valid directions). */
+        private val DIR_CN = mapOf("down" to R.string.ag_desc_scroll_down, "up" to R.string.ag_desc_scroll_up,
+            "left" to R.string.ag_desc_scroll_left, "right" to R.string.ag_desc_scroll_right)
+        private val BUTTON_CN = mapOf("back" to R.string.ag_btn_back, "home" to R.string.ag_btn_home,
+            "recents" to R.string.ag_btn_recents, "notifications" to R.string.ag_btn_notifications)
 
         fun systemPrompt(provider: String, shell: Boolean, ssh: List<SshHost> = emptyList(), background: Boolean = false,
                          skills: List<Skill> = emptyList()): String = buildString {

@@ -18,8 +18,8 @@ interface LlmClient {
 
 object Llm {
     fun create(c: AgentConfig): LlmClient {
-        if (c.apiKey.isBlank()) throw LlmException("还没有填写 API Key")
-        if (c.model.isBlank()) throw LlmException("还没有填写模型名称")
+        if (c.apiKey.isBlank()) throw LlmException(Res.str(R.string.llm_err_no_api_key))
+        if (c.model.isBlank()) throw LlmException(Res.str(R.string.llm_err_no_model))
         return when (c.provider) {
             Prefs.PROVIDER_ANTHROPIC -> AnthropicClient(c)
             Prefs.PROVIDER_RESPONSES -> OpenAiResponsesClient(c)
@@ -71,7 +71,7 @@ object Llm {
 
     /** Fetches the model ids the configured endpoint offers (GET …/models), sorted. */
     fun listModels(c: AgentConfig): ModelList {
-        if (c.apiKey.isBlank()) throw LlmException("还没有填写 API Key")
+        if (c.apiKey.isBlank()) throw LlmException(Res.str(R.string.llm_err_no_api_key))
         val headers: Map<String, String>
         val url: String
         if (c.provider == Prefs.PROVIDER_ANTHROPIC) {
@@ -82,13 +82,13 @@ object Llm {
         } else {
             val base = c.baseUrl.trim().trimEnd('/').ifEmpty { if (c.provider == Prefs.PROVIDER_DEEPSEEK) DEEPSEEK_BASE else "" }
                 .removeSuffix("/chat/completions").removeSuffix("/responses")
-            if (base.isEmpty()) throw LlmException("还没有填写 API 地址")
+            if (base.isEmpty()) throw LlmException(Res.str(R.string.llm_err_no_base_url))
             url = "$base/models"
             headers = mapOf("Authorization" to "Bearer ${c.apiKey}")
         }
         val resp = request("GET", url, headers, null)
         val data = resp.optJSONArray("data") ?: resp.optJSONArray("models")
-            ?: throw LlmException("返回里没有模型列表: ${resp.toString().take(300)}")
+            ?: throw LlmException(Res.str(R.string.llm_err_no_model_list, resp.toString().take(300)))
         val textOnly = HashSet<String>()
         val withImages = HashSet<String>()
         val efforts = HashMap<String, List<String>>()
@@ -107,7 +107,7 @@ object Llm {
                 else -> null
             }
         }.distinct()
-        if (ids.isEmpty()) throw LlmException("模型列表是空的")
+        if (ids.isEmpty()) throw LlmException(Res.str(R.string.llm_err_model_list_empty))
         // Anthropic lists newest first; keep that. Others: alphabetical.
         return ModelList(if (c.provider == Prefs.PROVIDER_ANTHROPIC) ids else ids.sorted(), textOnly, withImages, efforts)
     }
@@ -123,17 +123,17 @@ object Llm {
                 if (!e.retryable) throw e
                 lastError = e
             } catch (e: IOException) {
-                lastError = LlmException("网络错误: ${e.message}", retryable = true)
+                lastError = LlmException(Res.str(R.string.llm_err_network, e.message.toString()), retryable = true)
             }
         }
-        throw lastError ?: LlmException("请求失败")
+        throw lastError ?: LlmException(Res.str(R.string.llm_err_request_failed))
     }
 
     private fun request(method: String, url: String, headers: Map<String, String>, body: JSONObject?): JSONObject {
         val conn = try {
             URL(url).openConnection() as HttpURLConnection
         } catch (e: Exception) {
-            throw LlmException("API 地址无效: $url")
+            throw LlmException(Res.str(R.string.llm_err_invalid_url, url))
         }
         try {
             conn.requestMethod = method
@@ -155,7 +155,7 @@ object Llm {
             return try {
                 JSONObject(text)
             } catch (e: Exception) {
-                throw LlmException("返回内容不是 JSON: ${text.take(300)}")
+                throw LlmException(Res.str(R.string.llm_err_not_json, text.take(300)))
             }
         } finally {
             conn.disconnect()
@@ -222,15 +222,15 @@ class AnthropicClient(private val c: AgentConfig) : LlmClient {
         val stopReason = resp.optString("stop_reason")
         if (stopReason == "refusal") {
             val category = resp.optJSONObject("stop_details")?.optString("category") ?: ""
-            throw LlmException("模型拒绝了这个请求 ($category)")
+            throw LlmException(Res.str(R.string.llm_err_refused_category, category))
         }
-        val blocks = resp.optJSONArray("content") ?: throw LlmException("返回里没有 content: ${resp.toString().take(300)}")
+        val blocks = resp.optJSONArray("content") ?: throw LlmException(Res.str(R.string.llm_err_missing_field, "content", resp.toString().take(300)))
         val sb = StringBuilder()
         for (i in 0 until blocks.length()) {
             val b = blocks.getJSONObject(i)
             if (b.optString("type") == "text") sb.append(b.optString("text"))
         }
-        if (sb.isBlank()) throw LlmException("模型没有返回文字 (stop_reason=$stopReason)", retryable = true)
+        if (sb.isBlank()) throw LlmException(Res.str(R.string.llm_err_no_text, "stop_reason=$stopReason"), retryable = true)
         return sb.toString()
     }
 
@@ -246,7 +246,7 @@ class OpenAiCompatClient(private val c: AgentConfig) : LlmClient {
 
     private val endpoint: String = run {
         val base = c.baseUrl.trim().trimEnd('/')
-        if (base.isEmpty()) throw LlmException("还没有填写 API 地址")
+        if (base.isEmpty()) throw LlmException(Res.str(R.string.llm_err_no_base_url))
         if (base.endsWith("/chat/completions")) base else "$base/chat/completions"
     }
 
@@ -269,8 +269,8 @@ class OpenAiCompatClient(private val c: AgentConfig) : LlmClient {
 
         val resp = Llm.postJson(endpoint, mapOf("Authorization" to "Bearer ${c.apiKey}"), body)
         val choice = resp.optJSONArray("choices")?.optJSONObject(0)
-            ?: throw LlmException("返回里没有 choices: ${resp.toString().take(300)}")
-        val message = choice.optJSONObject("message") ?: throw LlmException("返回里没有 message")
+            ?: throw LlmException(Res.str(R.string.llm_err_missing_field, "choices", resp.toString().take(300)))
+        val message = choice.optJSONObject("message") ?: throw LlmException(Res.str(R.string.llm_err_missing_field_short, "message"))
         val content = message.opt("content")
         val text = when (content) {
             is String -> content
@@ -282,7 +282,7 @@ class OpenAiCompatClient(private val c: AgentConfig) : LlmClient {
             }
             else -> ""
         }
-        if (text.isBlank()) throw LlmException("模型没有返回文字 (finish_reason=${choice.optString("finish_reason")})", retryable = true)
+        if (text.isBlank()) throw LlmException(Res.str(R.string.llm_err_no_text, "finish_reason=${choice.optString("finish_reason")}"), retryable = true)
         return text
     }
 }
@@ -292,7 +292,7 @@ class OpenAiResponsesClient(private val c: AgentConfig) : LlmClient {
 
     private val endpoint: String = run {
         val base = c.baseUrl.trim().trimEnd('/')
-        if (base.isEmpty()) throw LlmException("还没有填写 API 地址")
+        if (base.isEmpty()) throw LlmException(Res.str(R.string.llm_err_no_base_url))
         if (base.endsWith("/responses")) base else "$base/responses"
     }
 
@@ -312,8 +312,8 @@ class OpenAiResponsesClient(private val c: AgentConfig) : LlmClient {
         if (c.effort.isNotBlank()) body.put("reasoning", JSONObject().put("effort", c.effort))
 
         val resp = Llm.postJson(endpoint, mapOf("Authorization" to "Bearer ${c.apiKey}"), body)
-        resp.optJSONObject("error")?.let { throw LlmException("接口错误: ${it.optString("message", it.toString())}") }
-        val output = resp.optJSONArray("output") ?: throw LlmException("返回里没有 output: ${resp.toString().take(300)}")
+        resp.optJSONObject("error")?.let { throw LlmException(Res.str(R.string.llm_err_api, it.optString("message", it.toString()))) }
+        val output = resp.optJSONArray("output") ?: throw LlmException(Res.str(R.string.llm_err_missing_field, "output", resp.toString().take(300)))
         val sb = StringBuilder()
         for (i in 0 until output.length()) {
             val item = output.optJSONObject(i) ?: continue
@@ -323,11 +323,11 @@ class OpenAiResponsesClient(private val c: AgentConfig) : LlmClient {
                 val part = parts.optJSONObject(j) ?: continue
                 when (part.optString("type")) {
                     "output_text" -> sb.append(part.optString("text"))
-                    "refusal" -> throw LlmException("模型拒绝了这个请求: ${part.optString("refusal")}")
+                    "refusal" -> throw LlmException(Res.str(R.string.llm_err_refused, part.optString("refusal")))
                 }
             }
         }
-        if (sb.isBlank()) throw LlmException("模型没有返回文字 (status=${resp.optString("status")})", retryable = true)
+        if (sb.isBlank()) throw LlmException(Res.str(R.string.llm_err_no_text, "status=${resp.optString("status")}"), retryable = true)
         return sb.toString()
     }
 }

@@ -207,8 +207,8 @@ object ChatStore {
         val t = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: ""
         return when {
             t.isNotEmpty() -> if (t.length > 24) t.take(24) + "…" else t
-            images.isNotEmpty() -> "图片"
-            else -> "新对话"
+            images.isNotEmpty() -> Res.str(R.string.ag_title_image)
+            else -> Res.str(R.string.ag_title_new_chat)
         }
     }
 

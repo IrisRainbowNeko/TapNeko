@@ -167,7 +167,7 @@ class AnthropicSession(
         val stopReason = resp.optString("stop_reason")
         if (stopReason == "refusal") {
             val category = resp.optJSONObject("stop_details")?.optString("category") ?: ""
-            throw LlmException("模型拒绝了这个请求 ($category)")
+            throw LlmException(Res.str(R.string.llm_err_refused_category, category))
         }
         var assistantContent = resp.optJSONArray("content") ?: JSONArray()
         if (assistantContent.length() == 0) {
@@ -289,8 +289,8 @@ class ResponsesSession(
                 Llm.postJson(endpoint, headers, body)
             } else throw e
         }
-        resp.optJSONObject("error")?.let { throw LlmException("接口错误: ${it.optString("message", it.toString())}") }
-        val output = resp.optJSONArray("output") ?: throw LlmException("返回里没有 output: ${resp.toString().take(300)}")
+        resp.optJSONObject("error")?.let { throw LlmException(Res.str(R.string.llm_err_api, it.optString("message", it.toString()))) }
+        val output = resp.optJSONArray("output") ?: throw LlmException(Res.str(R.string.llm_err_missing_field, "output", resp.toString().take(300)))
 
         for (item in pending) {
             // An observation is only masked if it has a shorter brief (not e.g. the plan-only follow-up).
@@ -314,7 +314,7 @@ class ResponsesSession(
                         val p = parts.optJSONObject(j) ?: continue
                         when (p.optString("type")) {
                             "output_text" -> text.append(p.optString("text"))
-                            "refusal" -> throw LlmException("模型拒绝了这个请求: ${p.optString("refusal")}")
+                            "refusal" -> throw LlmException(Res.str(R.string.llm_err_refused, p.optString("refusal")))
                         }
                     }
                 }
@@ -384,8 +384,8 @@ class ChatSession(
 
         val resp = Llm.postJson(endpoint, mapOf("Authorization" to "Bearer ${c.apiKey}"), body)
         val choice = resp.optJSONArray("choices")?.optJSONObject(0)
-            ?: throw LlmException("返回里没有 choices: ${resp.toString().take(300)}")
-        val msg = choice.optJSONObject("message") ?: throw LlmException("返回里没有 message")
+            ?: throw LlmException(Res.str(R.string.llm_err_missing_field, "choices", resp.toString().take(300)))
+        val msg = choice.optJSONObject("message") ?: throw LlmException(Res.str(R.string.llm_err_missing_field_short, "message"))
 
         val text = when (val content = msg.opt("content")) {
             is String -> content

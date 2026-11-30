@@ -1,12 +1,12 @@
 ---
-name: 微信发消息
-description: 给微信联系人或群发送文字消息
-app: 微信
+name: Send a WeChat message
+description: Send a text message to a WeChat contact or group
+app: WeChat
 ---
 
-1. open_app 打开「微信」。如果不在首页，先按返回回到「微信」标签页。
-2. 点右上角的搜索（放大镜），用 input 输入联系人或群的名字。
-3. 在搜索结果的「联系人」或「群聊」分组里点对应的那一项。有同名或不确定是谁时，用 ask_user 让用户选，不要猜。
-4. 点底部的输入框，用 input 输入消息内容；输入文字后右下角才会出现「发送」按钮。
-5. 点「发送」，这一步 sensitive 设为 true。发送前核对：收件人、消息内容都和任务一致。
-6. 发送后看一眼聊天记录里出现了这条消息，再用 done 告诉用户发给了谁、发了什么。
+1. Open WeChat with open_app (its name may be "微信" on the phone). If it isn't on the main screen, press back until you are on the "Chats" (微信) tab.
+2. Tap search (the magnifier, top right) and type the contact's or group's name with input.
+3. In the results, tap the entry under "Contacts" (联系人) or "Group Chats" (群聊). If there are several people with that name or you are unsure who is meant, ask the user with ask_user; don't guess.
+4. Tap the input box at the bottom and type the message with input; the "Send" (发送) button only appears after there is text.
+5. Tap "Send" with sensitive set to true. Before sending, check that the recipient and the text match the task.
+6. After sending, check that the message appears in the chat, then tell the user with done whom you sent what.

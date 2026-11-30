@@ -1,12 +1,12 @@
 ---
-name: 整理桌面图标
-description: 在桌面上添加、移动应用图标，按顺序摆放，或把某些应用单独放到一屏
-app: 桌面
+name: Arrange home screen icons
+description: Add or move app icons on the home screen, put them in a given order, or give some apps a page of their own
+app: Launcher
 ---
 
-1. 先用 list_apps 看有哪些应用；工作资料里的应用显示为「名称 [work]」，在应用抽屉的「工作」标签页里，图标右下角有公文包标记。
-2. 添加到桌面：在桌面上往上滑打开应用抽屉，长按应用图标，在弹出的菜单里点「添加到主屏幕」/「Add to home screen」。图标通常会放到桌面上第一个空位（Pixel 启动器是这样），所以按想要的顺序依次添加就能排好顺序。
-3. 移动图标用 drag：从图标中心按住（hold_ms 600～800）拖到目标格子再松开；拖到屏幕左边或右边边缘停住（end_hold_ms 约 1000）会翻到相邻的一屏，拖过最后一屏的右边缘会新建一屏。
-4. 每摆好一两个就看一次屏幕确认位置，不要连续盲拖很多个。弹出菜单的位置会随图标变化，每次都按当前屏幕上的元素点。
-5. 不要把图标拖到顶部的「卸载」「移除」区域；不要用 shell 的 uiautomator 找坐标（会让 TapNeko 断开）。
-6. 结束前回到桌面逐屏确认，告诉用户每一屏现在放了什么。
+1. Use list_apps first to see what is installed. Work-profile apps are listed as "Name [work]"; in the app drawer they are on the "Work" tab and have a briefcase badge.
+2. To add an app to the home screen: swipe up on the home screen to open the app drawer, long-press the app's icon and tap "Add to home screen" in the menu. The icon usually goes to the first free cell (the Pixel launcher does this), so adding apps one by one in the wanted order also puts them in that order.
+3. To move an icon, use drag: press the center of the icon (hold_ms 600–800), move it to the target cell and release. Holding it at the left or right edge of the screen (end_hold_ms about 1000) turns to the next page; dragging past the right edge of the last page creates a new page.
+4. Look at the screen after every one or two moves to check the positions; don't drag many icons blindly in a row. The long-press menu moves with the icon, so always tap the elements on the current screen.
+5. Never drop an icon on the "Uninstall" or "Remove" area at the top. Don't use uiautomator via shell to find coordinates (it disconnects TapNeko).
+6. Before finishing, go back to the home screen, check each page, and tell the user what is on each page now.

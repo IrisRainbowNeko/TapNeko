@@ -11,8 +11,8 @@ android {
         applicationId = "com.local.phoneagent"
         minSdk = 30
         targetSdk = 37
-        versionCode = 33
-        versionName = "0.15.0"
+        versionCode = 34
+        versionName = "0.16.0"
     }
     buildTypes {
         release {

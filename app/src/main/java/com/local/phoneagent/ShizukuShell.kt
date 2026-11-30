@@ -63,8 +63,8 @@ object ShizukuShell {
 
     /** Creates the background virtual display (see [ShellService.createDisplay]). Returns its id, or throws. */
     suspend fun createDisplay(ctx: Context, surface: android.view.Surface, w: Int, h: Int, dpi: Int): Int {
-        if (state() != State.READY) throw IllegalStateException("Shizuku 未就绪")
-        val s = bind(ctx) ?: throw IllegalStateException("无法连接 Shizuku 服务")
+        if (state() != State.READY) throw IllegalStateException(ctx.getString(R.string.ag_shizuku_not_ready))
+        val s = bind(ctx) ?: throw IllegalStateException(ctx.getString(R.string.ag_shizuku_connect_failed))
         val r = withContext(Dispatchers.IO) { s.createDisplay(surface, w, h, dpi) }
         return r.removePrefix("ok:").toIntOrNull() ?: throw IllegalStateException(r.removePrefix("error:"))
     }

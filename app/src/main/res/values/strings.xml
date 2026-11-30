@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">TapNeko</string>
-    <string name="service_label">TapNeko</string>
-    <string name="service_description">让 AI 智能体读取屏幕内容并代你点击、滑动和输入。开启后，屏幕上的所有内容（包括聊天和个人信息）都会发送给你在应用里配置的大模型服务。</string>
+    <string name="app_name" translatable="false">TapNeko</string>
+    <string name="service_label" translatable="false">TapNeko</string>
+    <string name="service_description">Lets an AI agent read the screen and tap, swipe and type for you. While it is on, everything on the screen (including chats and personal information) is sent to the model service you set up in the app.</string>
 </resources>

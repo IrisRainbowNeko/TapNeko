@@ -99,7 +99,7 @@ object Updater {
                 prefs(app).edit().putLong("lastCheck", System.currentTimeMillis()).apply()
                 if (isNewer(r.version, currentVersion(app))) State.Available(r, auto = false) else State.UpToDate(r.version)
             } catch (e: Exception) {
-                State.Failed("检查更新失败：${e.message ?: e.javaClass.simpleName}", null)
+                State.Failed(app.getString(R.string.upd_check_failed, e.message ?: e.javaClass.simpleName), null)
             }
         }
     }
@@ -121,7 +121,7 @@ object Updater {
             // The user grants "install unknown apps" once; they come back and tap again.
             app.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                 android.net.Uri.parse("package:${app.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            toast(app, "请允许 TapNeko 安装应用，然后回来再点一次")
+            toast(app, app.getString(R.string.upd_allow_install))
             return
         }
         job?.cancel()
@@ -134,7 +134,7 @@ object Updater {
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                state = State.Failed("更新失败：${e.message ?: e.javaClass.simpleName}", r)
+                state = State.Failed(app.getString(R.string.upd_failed, e.message ?: e.javaClass.simpleName), r)
             }
         }
     }
@@ -146,11 +146,11 @@ object Updater {
             setRequestProperty("User-Agent", "TapNeko-updater")
         }
         try {
-            if (c.responseCode != 200) throw Exception("GitHub 返回 HTTP ${c.responseCode}")
+            if (c.responseCode != 200) throw Exception(Res.str(R.string.upd_github_http, c.responseCode))
             val j = JSONObject(c.inputStream.bufferedReader().readText())
             val assets = j.optJSONArray("assets")
             val apk = (0 until (assets?.length() ?: 0)).map { assets!!.getJSONObject(it) }
-                .firstOrNull { it.optString("name").endsWith(".apk") } ?: throw Exception("最新版本里没有 APK")
+                .firstOrNull { it.optString("name").endsWith(".apk") } ?: throw Exception(Res.str(R.string.upd_no_apk))
             Release(
                 version = j.optString("tag_name").removePrefix("v"),
                 notes = j.optString("body"),
@@ -173,7 +173,7 @@ object Updater {
             setRequestProperty("User-Agent", "TapNeko-updater")
         }
         try {
-            if (c.responseCode != 200) throw Exception("下载失败：HTTP ${c.responseCode}")
+            if (c.responseCode != 200) throw Exception(ctx.getString(R.string.upd_download_failed_http, c.responseCode))
             val total = c.contentLengthLong.takeIf { it > 0 } ?: r.apkSize
             val md = MessageDigest.getInstance("SHA-256")
             var done = 0L
@@ -191,10 +191,10 @@ object Updater {
                     }
                 }
             }
-            if (r.apkSize > 0 && done != r.apkSize) throw Exception("下载不完整（${done}/${r.apkSize} 字节）")
+            if (r.apkSize > 0 && done != r.apkSize) throw Exception(ctx.getString(R.string.upd_download_incomplete, done, r.apkSize))
             val hex = md.digest().joinToString("") { "%02x".format(it) }
             if (r.sha256 != null && !hex.equals(r.sha256, ignoreCase = true)) {
-                file.delete(); throw Exception("文件校验失败（SHA-256 不一致），已删除")
+                file.delete(); throw Exception(ctx.getString(R.string.upd_checksum_failed))
             }
             file
         } catch (e: Exception) {
@@ -233,7 +233,7 @@ object Updater {
                 val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
                 val r = (state as? State.Installing)?.release
                 state = if (st == PackageInstaller.STATUS_FAILURE_ABORTED) State.Idle
-                else State.Failed("安装失败：${msg ?: "错误 $st"}", r)
+                else State.Failed(ctx.getString(R.string.upd_install_failed, msg ?: ctx.getString(R.string.upd_error_code, st)), r)
             }
         }
     }
