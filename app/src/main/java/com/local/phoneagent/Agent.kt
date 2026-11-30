@@ -58,6 +58,8 @@ class Agent(
 
     @Volatile var status = Status.RUNNING; private set
     @Volatile var question: String? = null; private set
+    /** Suggested replies for [question], shown as buttons on the overlay and in the chat. */
+    @Volatile var questionOptions: List<String> = emptyList(); private set
     @Volatile var resultMessage: String? = null; private set
     /** Set when the task ended because the user pressed Stop (no result card then). */
     @Volatile var stoppedByUser = false
@@ -534,7 +536,7 @@ class Agent(
             "open_app" -> svc.openApp(a.optString("app"))?.let { it to true } ?: run { delay(1500); "已启动" to false }
             "wait" -> { delay((a.optDouble("seconds", 2.0).coerceIn(0.5, 15.0) * 1000).toLong()); "已等待" to false }
             "update_plan" -> updatePlan(a) to false
-            "ask_user" -> askUser(a.optString("question").ifBlank { "需要你的帮助" }) to false
+            "ask_user" -> askUser(a.optString("question").ifBlank { "需要你的帮助" }, parseOptions(a)) to false
             "shell" -> runShell(a.optString("command").trim())
             "done" -> {
                 val ok = a.optBoolean("success", true)
@@ -694,18 +696,28 @@ class Agent(
         return if (ok) "已滚动" to false else "滚动失败" to true
     }
 
-    private suspend fun askUser(q: String): String {
+    private fun parseOptions(a: JSONObject): List<String> {
+        val arr = a.optJSONArray("options") ?: return emptyList()
+        return (0 until arr.length()).map { arr.optString(it).trim() }
+            .filter { it.isNotEmpty() }.distinct().take(MAX_OPTIONS).map { it.take(40) }
+    }
+
+    private suspend fun askUser(q: String, options: List<String>): String {
         val d = CompletableDeferred<String>()
         reply = d
         question = q
+        questionOptions = options
         status = Status.WAITING_USER
         turn.status = ChatTurn.WAITING
-        event("ask", curStep, q)
-        log("❓ 等待用户回复：$q")
-        svc.onMain { svc.overlay.showQuestion(q) { svc.openReplyScreen() } }
+        event("ask", curStep, q, options.takeIf { it.isNotEmpty() }?.joinToString(" / ", prefix = "选项："))
+        log("❓ 等待用户回复：$q" + if (options.isNotEmpty()) "（选项：${options.joinToString(" / ")}）" else "")
+        svc.onMain {
+            svc.overlay.showQuestion(q, options, onPick = { provideReply(it) }, onReply = { svc.openReplyScreen() })
+        }
         AgentBus.notifyChanged()
         val answer = try { d.await() } finally {
             question = null
+            questionOptions = emptyList()
             reply = null
             if (status == Status.WAITING_USER) { status = Status.RUNNING; turn.status = ChatTurn.RUNNING }
             AgentBus.notifyChanged()
@@ -719,6 +731,7 @@ class Agent(
 
     companion object {
         private const val SEGMENT_STEPS = 15
+        private const val MAX_OPTIONS = 4
         /** With old observations masked the conversation grows slowly, so restart much less often. */
         private const val SEGMENT_STEPS_MASKED = 40
         private const val SEGMENT_CHARS = 150_000
@@ -784,7 +797,7 @@ class Agent(
 - 每一轮先根据新屏幕判断上一步是否生效。没生效就换一种方式（别的元素、tap_xy、先滚动或等待），同一个失败动作不要重复超过两次。
 - 需要打开某个应用时，优先用 open_app。列表没显示全时用 scroll；页面在加载时用 wait。
 - 弹出广告、权限请求、更新提示等与任务无关的弹窗时，选择关闭、跳过或"以后再说"。不要授予与任务无关的权限。
-- 缺少必要信息，或需要用户本人操作（登录、验证码、人脸、支付密码）时，用 ask_user。
+- 缺少必要信息，或需要用户本人操作（登录、验证码、人脸、支付密码）时，用 ask_user。如果用户可以从几个候选里选（比如选哪个联系人、哪个规格，要不要继续），在 options 里给出 2 到 4 个简短候选，用户点一下就能回复。
 - 这是一段多轮对话：用户可能接着之前的结果追问或提出新要求（见"之前的对话"）。用户可能随消息附上图片（截图、照片等），按图片内容理解任务。
 - 如果用户的消息不需要操作手机（比如问附图里的内容、追问之前的结果、闲聊），直接调用 done 在 message 里回答，不要做多余的操作。
 - 任务完成或确定无法完成时调用 done。message 会作为结果卡片直接展示给用户：用用户的语言，先给结论；查询、整理、对比类任务把完整结果（数字、列表、原文要点）写进 message，可以多行，不要只写"已完成"或"请查看屏幕"。message 用纯文本，不要用 Markdown 符号（如 **、#、反引号）。

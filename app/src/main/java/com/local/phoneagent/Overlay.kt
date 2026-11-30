@@ -36,6 +36,8 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
     private lateinit var titleView: TextView
     private lateinit var statusView: TextView
     private lateinit var actionRow: LinearLayout
+    /** Suggested replies to the agent's question, one full-width button each. */
+    private lateinit var optionsBox: LinearLayout
     private var pendingConfirm: CompletableDeferred<Boolean>? = null
     private var resultRoot: View? = null
 
@@ -132,6 +134,11 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
         }
+        optionsBox = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(0, 0, 0, dp(10))
+        }
         val head = header(titleView, null)
         root = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
@@ -140,6 +147,7 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
             setPadding(dp(16), dp(14), dp(14), dp(12))
             addView(head)
             addView(statusView)
+            addView(optionsBox)
             addView(actionRow)
         }
         resetButtons()
@@ -269,14 +277,61 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
         resetButtons()
     }
 
-    fun showQuestion(question: String, onReply: () -> Unit) {
+    /**
+     * The agent's question. [options] become one-tap reply buttons ([onPick]); the user can still open the
+     * app and type something else ([onReply]).
+     */
+    fun showQuestion(question: String, options: List<String>, onPick: (String) -> Unit, onReply: () -> Unit) {
+        if (root == null) return
         setTitle("智能体在问你", AMBER)
         statusView.text = question
-        showButtons(listOf(Triple("停止", Pill.DANGER) { onStop() }, Triple("去回复", Pill.PRIMARY, onReply)))
+        optionsBox.removeAllViews()
+        options.forEachIndexed { i, opt ->
+            optionsBox.addView(optionButton(opt) {
+                clearOptions()
+                statusView.text = "已回复：$opt"
+                showButtons(listOf(Triple("停止", Pill.DANGER) { onStop() }))
+                onPick(opt)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+                    .apply { if (i > 0) topMargin = dp(6) }
+            })
+        }
+        optionsBox.visibility = if (options.isEmpty()) View.GONE else View.VISIBLE
+        showButtons(listOf(
+            Triple("停止", Pill.DANGER) { onStop() },
+            if (options.isEmpty()) Triple("去回复", Pill.PRIMARY, onReply) else Triple("自己输入", Pill.NEUTRAL, onReply),
+        ))
+    }
+
+    private fun optionButton(label: String, action: () -> Unit) = TextView(service).apply {
+        text = label
+        textSize = 15f
+        typeface = medium
+        setTextColor(TEXT)
+        maxLines = 2
+        ellipsize = android.text.TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER
+        setPadding(dp(14), dp(10), dp(14), dp(10))
+        val shape = GradientDrawable().apply {
+            cornerRadius = dpf(14)
+            setColor(Color.argb(255, 48, 43, 74))
+            setStroke(dp(1), Color.argb(140, 185, 174, 255))
+        }
+        background = RippleDrawable(ColorStateList.valueOf(Color.argb(70, 185, 174, 255)), shape, null)
+        isClickable = true
+        setOnClickListener { action() }
+    }
+
+    private fun clearOptions() {
+        if (root == null) return
+        optionsBox.removeAllViews()
+        optionsBox.visibility = View.GONE
     }
 
     fun resetButtons() {
         if (root != null) setTitle("正在执行", LAVENDER)
+        clearOptions()
         showButtons(listOf(Triple("停止", Pill.DANGER) { onStop() }))
     }
 

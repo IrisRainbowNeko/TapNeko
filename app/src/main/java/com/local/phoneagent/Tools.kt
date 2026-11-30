@@ -56,8 +56,13 @@ object PhoneTools {
                     .put("description", "完整的子目标列表（可选，只在计划变化时提供）"),
                 "current" to int("正在进行的子目标序号，从 1 开始（可选）"),
                 "notes" to str("完整的笔记内容，会替换之前的笔记（可选）"))))
-        add(ToolDef("ask_user", "缺少必要信息，或需要用户本人操作（登录、验证码、人脸识别、支付密码）时，向用户提问并等待回复。",
-            obj("question" to str("要问用户的问题"), required = listOf("question"))))
+        add(ToolDef("ask_user", "缺少必要信息，或需要用户本人操作（登录、验证码、人脸识别、支付密码）时，向用户提问并等待回复。" +
+                "如果回答可以从几个候选里选（选哪一个、要不要继续、确认与否），在 options 里给出 2 到 4 个简短的候选回复，" +
+                "它们会显示成按钮，用户点一下就能回复；用户也可以不选，自己输入。",
+            obj("question" to str("要问用户的问题"),
+                "options" to JSONObject().put("type", "array").put("items", JSONObject().put("type", "string"))
+                    .put("description", "可选：2 到 4 个候选回复，每个不超过 15 个字，例如 [\"发送\", \"先不发\"]"),
+                required = listOf("question"))))
         if (shell) {
             add(ToolDef("shell", "通过 Shizuku 以 adb shell 权限执行命令，返回退出码和输出。只在界面操作做不到、或明显更可靠时使用。",
                 obj("command" to str("要执行的命令"), required = listOf("command"))))

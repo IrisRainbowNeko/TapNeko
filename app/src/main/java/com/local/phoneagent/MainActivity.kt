@@ -27,6 +27,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -201,6 +203,7 @@ private data class Snap(
     val running: Boolean,
     val waiting: Boolean,
     val question: String?,
+    val questionOptions: List<String>,
     val currentStatus: String,
     val conversationId: String?,
     val title: String,
@@ -229,6 +232,7 @@ private fun snapshot(ctx: Context): Snap {
         running = running,
         waiting = running && agent?.status == Agent.Status.WAITING_USER,
         question = agent?.question,
+        questionOptions = agent?.questionOptions ?: emptyList(),
         currentStatus = agent?.currentStatus ?: "",
         conversationId = conv?.id,
         title = conv?.title ?: "新对话",
@@ -382,6 +386,18 @@ private fun ChatScreen(
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
+    // A question answered from the floating panel while this screen is open: step aside like a typed reply
+    // does, so the agent sees the phone and not our own app.
+    var wasWaiting by remember { mutableStateOf(snap.waiting) }
+    LaunchedEffect(snap.waiting, snap.running) {
+        val act = ctx as? ComponentActivity
+        if (wasWaiting && !snap.waiting && snap.running &&
+            act?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true) {
+            act.moveTaskToBack(true)
+        }
+        wasWaiting = snap.waiting
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(MAX_ATTACHMENTS)) { uris ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
@@ -415,7 +431,10 @@ private fun ChatScreen(
 
     // Keep the newest message in view as the agent works.
     val lastEvents = snap.turns.lastOrNull()?.events?.size ?: 0
-    LaunchedEffect(snap.conversationId, snap.turns.size, lastEvents, snap.turns.lastOrNull()?.status) {
+    LaunchedEffect(snap.conversationId, snap.turns.size, lastEvents, snap.turns.lastOrNull()?.status, snap.waiting, snap.questionOptions) {
+        // Let the composer settle first: it grows a "回复它的问题" line while a question waits, which would
+        // otherwise cover the end of the question card (and its option chips).
+        kotlinx.coroutines.delay(60)
         if (snap.turns.isNotEmpty()) listState.animateScrollToItem(snap.turns.size - 1, Int.MAX_VALUE / 2)
     }
 
@@ -454,7 +473,7 @@ private fun ChatScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                             UserMessage(t) { viewing = it }
                             AgentMessage(t, snap, isLast = i == snap.turns.size - 1,
-                                onRetry = { send(t.text, t.images) })
+                                onRetry = { send(t.text, t.images) }, onReply = { send(it, emptyList()) })
                         }
                     }
                 }
@@ -564,8 +583,9 @@ private fun UserMessage(t: TurnView, onView: (String) -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AgentMessage(t: TurnView, snap: Snap, isLast: Boolean, onRetry: () -> Unit) {
+private fun AgentMessage(t: TurnView, snap: Snap, isLast: Boolean, onRetry: () -> Unit, onReply: (String) -> Unit) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val extra = LocalExtraColors.current
@@ -598,8 +618,21 @@ private fun AgentMessage(t: TurnView, snap: Snap, isLast: Boolean, onRetry: () -
                     Text("它在问你", style = MaterialTheme.typography.labelLarge, color = cs.onTertiaryContainer)
                     Spacer(Modifier.height(4.dp))
                     Text(snap.question, style = MaterialTheme.typography.bodyLarge, color = cs.onTertiaryContainer)
-                    Spacer(Modifier.height(4.dp))
-                    Text("在下方输入框里回复", style = MaterialTheme.typography.bodySmall, color = cs.onTertiaryContainer.copy(alpha = 0.7f))
+                    if (snap.questionOptions.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            snap.questionOptions.forEach { opt ->
+                                Surface(onClick = { onReply(opt) }, shape = CircleShape, color = cs.surface,
+                                    border = BorderStroke(1.dp, cs.tertiary.copy(alpha = 0.5f))) {
+                                    Text(opt, Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                        style = MaterialTheme.typography.labelLarge, color = cs.onSurface)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    Text(if (snap.questionOptions.isEmpty()) "在下方输入框里回复" else "点一个选项，或在下方输入框里回复",
+                        style = MaterialTheme.typography.bodySmall, color = cs.onTertiaryContainer.copy(alpha = 0.7f))
                 }
             }
         }
