@@ -38,14 +38,17 @@ class ScreenReader(private val service: AccessibilityService) {
 
     private val ownPackage = service.packageName
 
-    fun read(scale: Float, screenW: Int, screenH: Int): ScreenState {
+    /** [displayId] > 0 reads the background screen instead of the user's. */
+    fun read(scale: Float, screenW: Int, screenH: Int, displayId: Int = -1): ScreenState {
         val elements = LinkedHashMap<Int, Element>()
         val sb = StringBuilder()
         val screen = Rect(0, 0, screenW, screenH)
         var keyboardOpen = false
         var topPackage = ""
 
-        val windows = try { service.windows } catch (e: Exception) { emptyList() }
+        val windows = try {
+            if (displayId > 0) service.windowsOnAllDisplays.get(displayId).orEmpty() else service.windows
+        } catch (e: Exception) { emptyList() }
         // service.windows is ordered top-most first (dialogs and the notification shade before the app)
         val roots = mutableListOf<Pair<AccessibilityWindowInfo?, AccessibilityNodeInfo>>()
         for (w in windows) {
@@ -55,15 +58,16 @@ class ScreenReader(private val service: AccessibilityService) {
                 AccessibilityWindowInfo.TYPE_MAGNIFICATION_OVERLAY -> continue
                 AccessibilityWindowInfo.TYPE_INPUT_METHOD -> { keyboardOpen = true; continue }
                 AccessibilityWindowInfo.TYPE_SYSTEM -> {
-                    // status bar / nav bar are noise; the notification shade or a system dialog is not
-                    if (!w.isActive && !w.isFocused) continue
+                    // status bar / nav bar are noise; the notification shade or a system dialog is not.
+                    // The background screen has no system UI of its own: anything there is a transient decoration.
+                    if (displayId > 0 || (!w.isActive && !w.isFocused)) continue
                 }
             }
             val root = w.root ?: continue
             if (root.packageName?.toString() == ownPackage) continue
             roots += w to root
         }
-        if (roots.isEmpty()) {
+        if (roots.isEmpty() && displayId <= 0) {
             service.rootInActiveWindow?.let {
                 if (it.packageName?.toString() != ownPackage) roots += null to it
             }
@@ -85,7 +89,8 @@ class ScreenReader(private val service: AccessibilityService) {
 
         var text = sb.toString()
         if (text.length > MAX_CHARS) text = text.take(MAX_CHARS) + "\n…(too much on screen, truncated)"
-        if (elements.isEmpty()) text += "\n(No interactive elements could be read; this may be a game, video or custom-drawn UI. Use the screenshot and tap_xy.)"
+        if (displayId > 0 && roots.isEmpty()) text = "(The background screen is empty: no app is open on it. Use open_app to start one.)"
+        else if (elements.isEmpty()) text += "\n(No interactive elements could be read; this may be a game, video or custom-drawn UI. Use the screenshot and tap_xy.)"
 
         return ScreenState(
             packageName = topPackage,

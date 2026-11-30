@@ -13,6 +13,7 @@ data class AgentConfig(
     val maxSteps: Int,
     val allowShell: Boolean,       // let the agent run Shizuku shell commands
     val approvalMode: String,      // Prefs.APPROVAL_*: who approves risky actions
+    val background: Boolean = false, // run tasks on a virtual display (VirtualScreen) instead of the user's screen
 )
 
 object Prefs {
@@ -66,6 +67,7 @@ object Prefs {
             maxSteps = p.getInt("maxSteps", 40),
             allowShell = p.getBoolean("allowShell", true),
             approvalMode = p.getString("approvalMode", APPROVAL_ASK)!!,
+            background = p.getBoolean("background", false),
         )
     }
 
@@ -80,6 +82,7 @@ object Prefs {
             .putInt("maxSteps", c.maxSteps)
             .putBoolean("allowShell", c.allowShell)
             .putString("approvalMode", c.approvalMode)
+            .putBoolean("background", c.background)
             .putString("prof.${c.provider}.baseUrl", c.baseUrl.trim())
             .putString("prof.${c.provider}.apiKey", c.apiKey.trim())
             .putString("prof.${c.provider}.model", c.model.trim())

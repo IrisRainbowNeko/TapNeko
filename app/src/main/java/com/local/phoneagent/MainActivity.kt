@@ -169,15 +169,26 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = java.lang.ref.WeakReference(this)
         AgentBus.add(listener)
         tick++
     }
 
     override fun onPause() {
+        if (resumed?.get() === this) resumed = null
         AgentBus.remove(listener)
         super.onPause()
     }
+
+    companion object {
+        @Volatile private var resumed: java.lang.ref.WeakReference<MainActivity>? = null
+
+        /** Moves our UI out of the way so a task on the user's screen sees the phone, not TapNeko. Main thread. */
+        fun stepAside() { resumed?.get()?.moveTaskToBack(true) }
+    }
 }
+
+private fun svc0Background() = AgentService.instance?.background == true
 
 // ---------------------------------------------------------------- state
 
@@ -390,7 +401,7 @@ private fun ChatScreen(
     var wasWaiting by remember { mutableStateOf(snap.waiting) }
     LaunchedEffect(snap.waiting, snap.running) {
         val act = ctx as? ComponentActivity
-        if (wasWaiting && !snap.waiting && snap.running &&
+        if (wasWaiting && !snap.waiting && snap.running && AgentService.instance?.background != true &&
             act?.lifecycle?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED) == true) {
             act.moveTaskToBack(true)
         }
@@ -413,7 +424,7 @@ private fun ChatScreen(
             if (text.isBlank()) return
             agent.provideReply(text.trim())
             draft = ""
-            (ctx as? ComponentActivity)?.moveTaskToBack(true)
+            if (!svc0Background()) (ctx as? ComponentActivity)?.moveTaskToBack(true)
             return
         }
         val svc = AgentService.instance ?: return toast(ctx, "请先开启无障碍服务")
@@ -425,7 +436,10 @@ private fun ChatScreen(
         svc.startTask(conv, turn, run)
         draft = ""
         attachments.clear()
-        (ctx as? ComponentActivity)?.moveTaskToBack(true)
+        // On the background screen the agent doesn't need ours: stay here. (If it falls back to this
+        // screen, the agent moves us aside itself.)
+        val bg = run.background && VirtualScreen.supported() && ShizukuShell.state() == ShizukuShell.State.READY
+        if (!bg) (ctx as? ComponentActivity)?.moveTaskToBack(true)
     }
 
     // Keep the newest message in view as the agent works.
@@ -1161,6 +1175,12 @@ private fun SettingsScreen(shizuku: ShizukuShell.State, cfg: AgentConfig, setCfg
                 ShizukuShell.State.NO_PERMISSION -> "Shizuku 正在运行，但还没有授权（在侧边栏底部点「授权 Shizuku」）"
                 ShizukuShell.State.NOT_RUNNING -> "需要先安装并启动 Shizuku"
             }, cfg.allowShell) { setCfg(cfg.copy(allowShell = it)) }
+            HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            SwitchRow("后台运行（虚拟屏幕）", when {
+                !VirtualScreen.supported() -> "需要 Android 14 或更高版本"
+                shizuku != ShizukuShell.State.READY -> "需要 Shizuku。智能体在看不见的虚拟屏幕上操作，你可以继续用手机"
+                else -> "智能体在看不见的虚拟屏幕上操作，你可以继续用手机；悬浮窗里有小预览"
+            }, cfg.background) { setCfg(cfg.copy(background = it)) }
             HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

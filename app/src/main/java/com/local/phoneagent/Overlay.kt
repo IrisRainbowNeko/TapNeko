@@ -40,6 +40,8 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
     private lateinit var optionsBox: LinearLayout
     private var pendingConfirm: CompletableDeferred<Boolean>? = null
     private var resultRoot: View? = null
+    /** Background mode: the floating preview shows progress; the panel only appears to ask the user something. */
+    private var background = false
 
     private fun dp(v: Int) = (v * service.resources.displayMetrics.density).toInt()
     private fun dpf(v: Int) = v * service.resources.displayMetrics.density
@@ -158,6 +160,7 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
     }
 
     fun hide() {
+        background = false
         pendingConfirm?.complete(false)
         pendingConfirm = null
         root?.let { runCatching { wm.removeView(it) } }
@@ -240,8 +243,19 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
     }
 
     fun setStatus(text: String) {
+        if (previewRunning()) previewStatus?.text = text
         if (root == null) return
         statusView.text = text
+    }
+
+    fun setBackground(on: Boolean) {
+        background = on
+        root?.visibility = if (on) View.GONE else View.VISIBLE
+    }
+
+    /** In background mode the panel is only on screen while it asks the user something. */
+    private fun panelNeeded(needed: Boolean) {
+        if (background) root?.visibility = if (needed) View.VISIBLE else View.GONE
     }
 
     /** Let injected gestures fall through the panel while [block] runs. */
@@ -261,6 +275,7 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
         val d = CompletableDeferred<Boolean>()
         pendingConfirm?.complete(false)
         pendingConfirm = d
+        panelNeeded(true)
         setTouchable(true)
         setTitle("需要你确认", AMBER)
         statusView.text = description
@@ -283,6 +298,7 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
      */
     fun showQuestion(question: String, options: List<String>, onPick: (String) -> Unit, onReply: () -> Unit) {
         if (root == null) return
+        panelNeeded(true)
         setTitle("智能体在问你", AMBER)
         statusView.text = question
         optionsBox.removeAllViews()
@@ -291,6 +307,7 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
                 clearOptions()
                 statusView.text = "已回复：$opt"
                 showButtons(listOf(Triple("停止", Pill.DANGER) { onStop() }))
+                panelNeeded(false)
                 onPick(opt)
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
@@ -330,6 +347,7 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
     }
 
     fun resetButtons() {
+        panelNeeded(false)
         if (root != null) setTitle("正在执行", LAVENDER)
         clearOptions()
         showButtons(listOf(Triple("停止", Pill.DANGER) { onStop() }))
@@ -343,6 +361,156 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
     private fun showButtons(buttons: List<Triple<String, Pill, () -> Unit>>) {
         actionRow.removeAllViews()
         for ((label, style, action) in buttons) actionRow.addView(pill(label, style, action))
+    }
+
+    // ---------------------------------------------------------------- background screen preview
+
+    private var preview: LinearLayout? = null
+    private var previewImage: ImageView? = null
+    private var previewStatus: TextView? = null
+    private var previewButtons: LinearLayout? = null
+    private var previewRunning: () -> Boolean = { false }
+    private var previewActions: Triple<() -> Unit, () -> Unit, () -> Unit>? = null
+    private var shownFrame = -1L
+    private var shownRunning: Boolean? = null
+    private var decoding = false
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val decoder = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (preview == null) return
+            tickPreview()
+            handler.postDelayed(this, 250)
+        }
+    }
+
+    /**
+     * Small floating window with a live picture of the background screen, the agent's status, and
+     * Stop / move-to-my-screen / close. Draggable anywhere; stays between tasks while the screen exists.
+     */
+    fun showPreview(onStop: () -> Unit, onFront: () -> Unit, onClose: () -> Unit, isRunning: () -> Boolean) {
+        previewRunning = isRunning
+        previewActions = Triple(onStop, onFront, onClose)
+        if (preview != null) { shownRunning = null; tickPreview(); return }
+        val m = service.resources.displayMetrics
+        val w = (minOf(m.widthPixels, m.heightPixels) * 0.30).toInt()
+        val imgW = w - dp(16)
+        val ratio = if (VirtualScreen.width > 0) VirtualScreen.height.toFloat() / VirtualScreen.width else 2.2f
+        val title = TextView(service).apply {
+            text = "后台屏幕"; textSize = 11f; typeface = medium; setTextColor(LAVENDER)
+        }
+        val image = ImageView(service).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) = outline.setRoundRect(0, 0, view.width, view.height, dpf(10))
+            }
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(imgW, (imgW * ratio).toInt()).apply { topMargin = dp(6) }
+        }
+        val status = TextView(service).apply {
+            setTextColor(TEXT); textSize = 11f; maxLines = 3
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(6), 0, dp(4))
+            text = "准备中…"
+        }
+        val buttons = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        val card = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBackground().apply { cornerRadius = dpf(16) }
+            elevation = dpf(8)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            addView(title)
+            addView(image)
+            addView(status)
+            addView(buttons)
+        }
+        val lp = WindowManager.LayoutParams(
+            w, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = dp(10)
+            // Upper right: clear of the input box and send button, also with the keyboard open.
+            y = (m.heightPixels * 0.11).toInt()
+        }
+        enableDrag2d(title, card, lp)
+        enableDrag2d(image, card, lp)
+        wm.addView(card, lp)
+        preview = card; previewImage = image; previewStatus = status; previewButtons = buttons
+        shownFrame = -1L; shownRunning = null
+        handler.post(ticker)
+    }
+
+    fun hidePreview() {
+        handler.removeCallbacks(ticker)
+        preview?.let { runCatching { wm.removeView(it) } }
+        preview = null; previewImage = null; previewStatus = null; previewButtons = null
+    }
+
+    private fun tickPreview() {
+        val (onStop, onFront, onClose) = previewActions ?: return
+        if (!VirtualScreen.active) { hidePreview(); return }
+        if (VirtualScreen.idleExpired()) { onClose(); return }
+        val running = previewRunning()
+        if (running != shownRunning) {
+            shownRunning = running
+            previewButtons?.let { row ->
+                row.removeAllViews()
+                if (running) row.addView(smallPill("停止", Pill.DANGER, onStop))
+                row.addView(smallPill("前台", Pill.NEUTRAL, onFront))
+                if (!running) row.addView(smallPill("关闭", Pill.PRIMARY, onClose))
+            }
+            if (!running) previewStatus?.text = "空闲 · 可继续对话，或点「前台」接手"
+        }
+        val img = previewImage ?: return
+        // Locked phone: whatever the agent has open must not show on the lock screen.
+        val locked = service.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+        if (locked) {
+            if (img.drawable != null) { img.setImageDrawable(null); shownFrame = -1L }
+            return
+        }
+        val n = VirtualScreen.frameCount
+        if (n == shownFrame || decoding) return
+        shownFrame = n
+        decoding = true
+        val maxW = img.layoutParams.width
+        decoder.execute {
+            val bmp = VirtualScreen.frame(maxW)
+            handler.post {
+                decoding = false
+                val target = previewImage
+                val locked = service.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+                if (target == null || bmp == null || locked) { bmp?.recycle(); return@post }
+                target.setImageBitmap(bmp)
+            }
+        }
+    }
+
+    private fun smallPill(label: String, style: Pill, action: () -> Unit) = pill(label, style, action).apply {
+        textSize = 12f
+        setPadding(dp(9), dp(5), dp(9), dp(5))
+        (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4)
+    }
+
+    /** Drag in both directions; [lp] uses gravity END, so x grows to the left. */
+    private fun enableDrag2d(handle: View, window: View, lp: WindowManager.LayoutParams) {
+        var sx = 0; var sy = 0
+        var tx = 0f; var ty = 0f
+        handle.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { sx = lp.x; sy = lp.y; tx = e.rawX; ty = e.rawY; true }
+                MotionEvent.ACTION_MOVE -> {
+                    lp.x = (sx - (e.rawX - tx)).toInt().coerceAtLeast(0)
+                    lp.y = (sy + (e.rawY - ty)).toInt().coerceAtLeast(0)
+                    runCatching { wm.updateViewLayout(window, lp) }
+                    true
+                }
+                else -> true
+            }
+        }
     }
 
     private fun enableDrag(handle: View, window: View, lp: WindowManager.LayoutParams) {

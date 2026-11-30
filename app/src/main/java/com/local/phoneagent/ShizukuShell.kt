@@ -61,6 +61,20 @@ object ShizukuShell {
         return withTimeoutOrNull(10_000) { d.await() }
     }
 
+    /** Creates the background virtual display (see [ShellService.createDisplay]). Returns its id, or throws. */
+    suspend fun createDisplay(ctx: Context, surface: android.view.Surface, w: Int, h: Int, dpi: Int): Int {
+        if (state() != State.READY) throw IllegalStateException("Shizuku 未就绪")
+        val s = bind(ctx) ?: throw IllegalStateException("无法连接 Shizuku 服务")
+        val r = withContext(Dispatchers.IO) { s.createDisplay(surface, w, h, dpi) }
+        return r.removePrefix("ok:").toIntOrNull() ?: throw IllegalStateException(r.removePrefix("error:"))
+    }
+
+    fun removeTask(taskId: Int): Boolean = runCatching { service?.removeTask(taskId) == true }.getOrDefault(false)
+
+    fun releaseDisplay() {
+        runCatching { service?.releaseDisplay() }
+    }
+
     /** Runs a shell command with adb privileges. Returns the output, or an error message. */
     suspend fun exec(ctx: Context, command: String, timeoutMs: Long = 20_000): String {
         when (state()) {

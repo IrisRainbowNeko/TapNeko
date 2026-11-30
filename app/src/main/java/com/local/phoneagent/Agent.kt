@@ -155,6 +155,16 @@ class Agent(
         sshHosts = Ssh.hosts(svc).filter { it.name.isNotBlank() && it.host.isNotBlank() && it.user.isNotBlank() }
             .let { l -> val order = Ssh.groups(svc, l).map { it.name }; l.sortedBy { if (it.group.isBlank()) -1 else order.indexOf(it.group) } }
         if (sshHosts.isNotEmpty()) log("SSH 主机：" + sshHosts.joinToString("、") { "${it.name}（${it.label}）" })
+        if (config.background) {
+            val why = svc.enterBackground()
+            if (why == null) log("🖥 后台运行：虚拟屏幕 #${VirtualScreen.displayId}")
+            else {
+                log("🖥 无法后台运行（$why），改在前台操作")
+                svc.onMain { svc.overlay.setBackground(false); MainActivity.stepAside() }
+                event("info", 0, "无法后台运行，改在前台操作", why)
+            }
+        }
+        val background = svc.background
 
         // Text-only models (e.g. deepseek-v4-pro) silently ignore images: don't send any, and say so.
         val vision = !Prefs.isTextOnly(svc, config.model)
@@ -167,7 +177,7 @@ class Agent(
         if (history.isNotEmpty()) log("💬 第 ${history.size + 1} 轮对话")
 
         val tools = PhoneTools.defs(shellEnabled, sshHosts.map { it.name })
-        val system = systemPrompt(config.provider, shellEnabled, sshHosts)
+        val system = systemPrompt(config.provider, shellEnabled, sshHosts, background)
         var session = client.session(system, tools)
         var segment = 1
         var segmentSteps = 0
@@ -184,7 +194,7 @@ class Agent(
         var sshOnlyTurn = false
         var lastState: ScreenState? = null
 
-        delay(900) // let our own activity leave the screen
+        if (!background) delay(900) // let our own activity leave the screen
 
         var step = 0
         while (step < config.maxSteps) {
@@ -219,7 +229,7 @@ class Agent(
 
             // ---- observe
             val scale = svc.modelScale
-            val state = if (reuseScreen || sameScreen) lastState!! else svc.reader.read(scale, svc.screenWidth, svc.screenHeight)
+            val state = if (reuseScreen || sameScreen) lastState!! else svc.reader.read(scale, svc.screenWidth, svc.screenHeight, if (svc.background) svc.bgDisplay else -1)
             lastState = state
             var image: String? = null
             var shotNote = if (vision) "off" else "not sent (the current model does not accept images)"
@@ -582,14 +592,17 @@ class Agent(
                 if (svc.swipe(x1, y1, x2, y2, a.optLong("duration_ms", 400).coerceIn(50, 5000))) "Swiped" to false
                 else "Swipe failed" to true
             }
-            "system_button" -> when (a.optString("button")) {
+            "system_button" -> if (svc.background) when (a.optString("button")) {
+                "back" -> if (svc.backgroundBack()) "Done" to false else "Failed" to true
+                else -> "The background screen has no home screen, recents or notification shade; only back works. Use open_app to switch apps." to true
+            } else when (a.optString("button")) {
                 "back" -> global(GLOBAL_ACTION_BACK)
                 "home" -> global(GLOBAL_ACTION_HOME)
                 "recents" -> global(GLOBAL_ACTION_RECENTS)
                 "notifications" -> global(GLOBAL_ACTION_NOTIFICATIONS)
                 else -> "button must be back/home/recents/notifications" to true
             }
-            "open_app" -> svc.openApp(a.optString("app"))?.let { it to true } ?: run { delay(1500); "Launched" to false }
+            "open_app" -> openApp(a.optString("app"))
             "wait" -> { delay((a.optDouble("seconds", 2.0).coerceIn(0.5, 15.0) * 1000).toLong()); "Waited" to false }
             "update_plan" -> updatePlan(a) to false
             "ask_user" -> askUser(a.optString("question").ifBlank { "需要你的帮助" }, parseOptions(a)) to false
@@ -790,6 +803,21 @@ class Agent(
         return cmd.split(Regex("&&|\\|\\||[|;\\n]")).map { it.trim() }.filter { it.isNotEmpty() }.all { SAFE_SSH.matches(it) }
     }
 
+    private suspend fun openApp(name: String): Pair<String, Boolean> {
+        val (match, err) = svc.findApp(name)
+        if (match == null) return (err ?: "App not found") to true
+        // An app can only be on one screen: launching it here would pull it away from the user.
+        if (svc.background && VirtualScreen.inUseOnMainScreen(svc, match.second)) {
+            if (!confirm("「${match.first}」正在你的屏幕上打开着，要把它移到后台屏幕吗？（会从你的屏幕上消失）")) {
+                return "${match.first} is open on the user's screen and the user declined to move it to the background screen. " +
+                        "Do the task without it, or ask the user with ask_user." to true
+            }
+        }
+        svc.openApp(match)?.let { return it to true }
+        delay(1500)
+        return "Launched ${match.first}" to false
+    }
+
     private fun global(action: Int) = if (svc.performGlobalAction(action)) "Done" to false else "Failed" to true
 
     private suspend fun doInput(text: String, el: Element?, submit: Boolean): Pair<String, Boolean> {
@@ -798,7 +826,7 @@ class Agent(
             svc.tap(x, y)
             delay(500)
         }
-        var target: AccessibilityNodeInfo? = svc.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        var target: AccessibilityNodeInfo? = svc.findInputFocus()
         if (target == null || !target.isEditable) target = el?.node?.takeIf { it.isEditable }
         if (target == null) return "No text field to type into. Tap a text field first (or give its index)." to true
         target.refresh()
@@ -953,10 +981,11 @@ Output only one JSON object: {"decision":"allow|deny|ask_user","reason":"one sen
         private val DIR_CN = mapOf("down" to "下", "up" to "上", "left" to "左", "right" to "右")
         private val BUTTON_CN = mapOf("back" to "返回", "home" to "回到桌面", "recents" to "打开最近任务", "notifications" to "下拉通知栏")
 
-        fun systemPrompt(provider: String, shell: Boolean, ssh: List<SshHost> = emptyList()): String = buildString {
+        fun systemPrompt(provider: String, shell: Boolean, ssh: List<SshHost> = emptyList(), background: Boolean = false): String = buildString {
             append(BASE_PROMPT)
             append("\n\n")
             append(if (provider == Prefs.PROVIDER_ANTHROPIC) CLAUDE_NOTES else OPENAI_NOTES)
+            if (background) append("\n\n").append(BACKGROUND_PROMPT)
             if (shell) append("\n\n").append(SHELL_PROMPT)
             if (ssh.isNotEmpty()) {
                 append("\n\n## SSH\nYou can run commands on the user's computers with the ssh tool. Available hosts")
@@ -1013,6 +1042,15 @@ Element list format: `[index] WidgetType "text" (x,y) flags`. (x,y) is the eleme
 ## Notes
 - Call at least one tool every turn; never reply with text only. Always finish with done.
 - Write one short sentence of explanation before calling tools.
+""".trimIndent()
+
+        private val BACKGROUND_PROMPT = """
+## Background screen
+You work on a separate virtual screen that the user doesn't see, while they keep using the phone. On this screen:
+- There is no home screen, status bar or notification shade, and it starts empty: open apps with open_app (also to switch apps). system_button only supports back.
+- The soft keyboard never appears; type with input as usual.
+- An app can be on only one screen at a time. If an app you were using disappears (the screen is empty or shows something else), the user probably opened it on their screen: call open_app to bring it back.
+- When the user must do something themselves (log in, verify, pay), ask with ask_user; they can move the background screen to their own screen from the floating preview.
 """.trimIndent()
 
         private val SSH_PROMPT = """

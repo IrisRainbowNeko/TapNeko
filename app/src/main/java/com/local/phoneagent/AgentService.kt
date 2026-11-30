@@ -41,6 +41,11 @@ class AgentService : AccessibilityService() {
     private val main = Handler(Looper.getMainLooper())
     private var job: Job? = null
     @Volatile private var lastEventAt = 0L
+    @Volatile private var lastBgEventAt = 0L
+    /** Display the current task drives: -1 = the user's screen, otherwise the background screen. */
+    @Volatile var bgDisplay = -1
+        private set
+    val background get() = bgDisplay > 0 && VirtualScreen.displayId == bgDisplay
     lateinit var overlay: Overlay
         private set
     val reader by lazy { ScreenReader(this) }
@@ -57,7 +62,9 @@ class AgentService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.packageName?.toString() == packageName) return
-        lastEventAt = SystemClock.uptimeMillis()
+        val d = if (android.os.Build.VERSION.SDK_INT >= 33) event.displayId else Display.DEFAULT_DISPLAY
+        if (d > 0 && d == VirtualScreen.displayId) lastBgEventAt = SystemClock.uptimeMillis()
+        else lastEventAt = SystemClock.uptimeMillis()
     }
 
     override fun onInterrupt() {}
@@ -71,8 +78,11 @@ class AgentService : AccessibilityService() {
 
     override fun onDestroy() {
         android.util.Log.i("TapNeko", "service destroy")
-        runCatching { overlay.hideResult() }
+        runCatching { overlay.hideResult(); overlay.hidePreview() }
         stopTask("辅助功能服务已关闭")
+        val ctx = applicationContext
+        @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+        kotlinx.coroutines.GlobalScope.launch { runCatching { VirtualScreen.release(ctx) } }
         scope.cancel()
         if (instance === this) instance = null
         AgentBus.notifyChanged()
@@ -87,12 +97,18 @@ class AgentService : AccessibilityService() {
         if (isRunning) return
         val a = Agent(this, config, conversation, turn)
         agent = a
-        onMain { overlay.show(); overlay.setStatus("开始：${a.task}") }
+        bgDisplay = -1
+        onMain {
+            overlay.show(); overlay.setStatus("开始：${a.task}")
+            if (config.background && VirtualScreen.supported()) overlay.setBackground(true)
+        }
         job = scope.launch {
             try {
                 a.run()
             } finally {
                 if (!a.isFinished) a.finish(false, "任务意外结束")
+                if (background) VirtualScreen.idleSince = SystemClock.elapsedRealtime()
+                bgDisplay = -1
                 onMain {
                     overlay.hide()
                     // A user-pressed Stop needs no summary; everything else gets a result card.
@@ -125,8 +141,60 @@ class AgentService : AccessibilityService() {
 
     // ---- observation ----
 
-    val screenWidth get() = resources.displayMetrics.widthPixels
-    val screenHeight get() = resources.displayMetrics.heightPixels
+    val screenWidth get() = if (background) VirtualScreen.width else resources.displayMetrics.widthPixels
+    val screenHeight get() = if (background) VirtualScreen.height else resources.displayMetrics.heightPixels
+
+    /**
+     * Moves the current task onto the background screen, creating it if needed. Returns null on success,
+     * otherwise why the task has to run on the user's screen.
+     */
+    suspend fun enterBackground(): String? {
+        if (!VirtualScreen.supported()) return "需要 Android 14 或更高版本"
+        if (ShizukuShell.state() != ShizukuShell.State.READY) return "需要 Shizuku 已运行并已授权"
+        val m = getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
+        val w = minOf(m.width(), m.height()) // always portrait: phone apps are laid out for it
+        val h = maxOf(m.width(), m.height())
+        VirtualScreen.ensure(this, w, h, resources.configuration.densityDpi)?.let { return "无法创建虚拟屏幕：$it" }
+        VirtualScreen.idleSince = 0L
+        bgDisplay = VirtualScreen.displayId
+        onMain { overlay.setBackground(true); showPreview() }
+        return null
+    }
+
+    /** The floating preview of the background screen; stays while the screen exists, also between tasks. */
+    fun showPreview() {
+        overlay.showPreview(
+            onStop = { stopTask("用户点击了停止") },
+            onFront = { scope.launch { moveToFront() } },
+            onClose = { scope.launch { closeBackground() } },
+            isRunning = { isRunning && background },
+        )
+    }
+
+    /** Puts what the background screen shows on the user's screen and closes the background screen. */
+    suspend fun moveToFront() {
+        if (isRunning && background) stopTask("用户把后台屏幕移到了前台")
+        val moved = VirtualScreen.bringToFront(this)
+        closeBackground()
+        if (!moved) onMain { android.widget.Toast.makeText(this, "后台屏幕上没有应用", android.widget.Toast.LENGTH_SHORT).show() }
+    }
+
+    suspend fun closeBackground() {
+        if (isRunning && background) stopTask("用户关闭了后台屏幕")
+        VirtualScreen.release(this)
+        onMain { overlay.hidePreview() }
+    }
+
+    /** Back key on the background screen. */
+    suspend fun backgroundBack() = VirtualScreen.back(this)
+
+    /** The focused input field on the screen the task drives. */
+    fun findInputFocus(): android.view.accessibility.AccessibilityNodeInfo? {
+        if (!background) return findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)
+        val ws = runCatching { windowsOnAllDisplays.get(bgDisplay) }.getOrNull().orEmpty()
+        for (w in ws) w.root?.findFocus(android.view.accessibility.AccessibilityNodeInfo.FOCUS_INPUT)?.let { return it }
+        return null
+    }
 
     /** Model-space scale: long edge ≈ 1280 px. Used for screenshot size and for every coordinate. */
     val modelScale: Float
@@ -137,7 +205,8 @@ class AgentService : AccessibilityService() {
         val start = SystemClock.uptimeMillis()
         delay(150)
         while (SystemClock.uptimeMillis() - start < maxMs) {
-            if (SystemClock.uptimeMillis() - lastEventAt >= quietMs) return
+            val last = if (background) lastBgEventAt else lastEventAt
+            if (SystemClock.uptimeMillis() - last >= quietMs) return
             delay(100)
         }
     }
@@ -152,6 +221,7 @@ class AgentService : AccessibilityService() {
      * [marks] are drawn on it Set-of-Mark style: a coloured box per element and its index in a badge.
      */
     suspend fun screenshot(marks: Collection<Element> = emptyList()): Shot {
+        if (background) return withContext(Dispatchers.Default) { backgroundShot(marks) }
         onMainSuspend { overlay.setVisible(false) }
         delay(120)
         try {
@@ -175,19 +245,7 @@ class AgentService : AccessibilityService() {
                     if (hw == null) Shot.Failed("could not read the screenshot") else {
                         val sw = hw.copy(Bitmap.Config.ARGB_8888, false)
                         hw.recycle()
-                        val s = modelScale
-                        var scaled = Bitmap.createScaledBitmap(sw, (sw.width * s).toInt(), (sw.height * s).toInt(), true)
-                        if (scaled !== sw) sw.recycle()
-                        if (marks.isNotEmpty()) {
-                            if (!scaled.isMutable) scaled = scaled.copy(Bitmap.Config.ARGB_8888, true).also { scaled.recycle() }
-                            drawMarks(scaled, marks, s)
-                        }
-                        val bos = ByteArrayOutputStream()
-                        scaled.compress(Bitmap.CompressFormat.JPEG, 70, bos)
-                        scaled.recycle()
-                        // Last image sent to the model, for debugging (adb pull …/Android/data/<pkg>/files/last_shot.jpg).
-                        runCatching { java.io.File(getExternalFilesDir(null), "last_shot.jpg").writeBytes(bos.toByteArray()) }
-                        Shot.Ok(Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP))
+                        encodeShot(sw, marks)
                     }
                 } catch (e: Exception) {
                     Shot.Failed("screenshot processing failed: ${e.message}")
@@ -204,6 +262,41 @@ class AgentService : AccessibilityService() {
                 if (cont.isActive) cont.resume(Shot.Failed(reason))
             }
         })
+    }
+
+    /** The background screen's latest frame. All-black means a secure window (FLAG_SECURE renders black here). */
+    private fun backgroundShot(marks: Collection<Element>): Shot {
+        val full = VirtualScreen.frame() ?: return Shot.Failed("the background screen has not rendered a frame yet")
+        if (isBlack(full)) {
+            full.recycle()
+            return Shot.Failed("the background screen is black: this page blocks screen capture (e.g. payment/password) or nothing is drawn")
+        }
+        return encodeShot(full, marks)
+    }
+
+    private fun isBlack(b: Bitmap): Boolean {
+        for (i in 1..9) for (j in 1..9) {
+            val c = b.getPixel(b.width * i / 10, b.height * j / 10)
+            if (Color.red(c) + Color.green(c) + Color.blue(c) > 24) return false
+        }
+        return true
+    }
+
+    /** Scales [full] to model space, draws [marks], JPEG/base64. Recycles [full]. */
+    private fun encodeShot(full: Bitmap, marks: Collection<Element>): Shot {
+        val s = modelScale
+        var scaled = Bitmap.createScaledBitmap(full, (full.width * s).toInt(), (full.height * s).toInt(), true)
+        if (scaled !== full) full.recycle()
+        if (marks.isNotEmpty()) {
+            if (!scaled.isMutable) scaled = scaled.copy(Bitmap.Config.ARGB_8888, true).also { scaled.recycle() }
+            drawMarks(scaled, marks, s)
+        }
+        val bos = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 70, bos)
+        scaled.recycle()
+        // Last image sent to the model, for debugging (adb pull …/Android/data/<pkg>/files/last_shot.jpg).
+        runCatching { java.io.File(getExternalFilesDir(null), "last_shot.jpg").writeBytes(bos.toByteArray()) }
+        return Shot.Ok(Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP))
     }
 
     // ---- actions (coordinates in real screen pixels) ----
@@ -237,12 +330,36 @@ class AgentService : AccessibilityService() {
         }
     }
 
-    suspend fun tap(x: Int, y: Int) = gesture(path(x, y, x, y), 0, 60)
+    suspend fun tap(x: Int, y: Int) = stroke(x, y, x, y, 60)
 
-    suspend fun longPress(x: Int, y: Int) = gesture(path(x, y, x, y), 0, 800)
+    suspend fun longPress(x: Int, y: Int) = stroke(x, y, x, y, 800)
 
     suspend fun swipe(x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Long) =
-        gesture(path(x1, y1, x2, y2), 0, durationMs.coerceIn(80, 3000))
+        stroke(x1, y1, x2, y2, durationMs.coerceIn(80, 3000))
+
+    private suspend fun stroke(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long): Boolean {
+        if (!background) return gesture(path(x1, y1, x2, y2), 0, ms)
+        if (backgroundGesture(path(x1, y1, x2, y2), ms)) return true
+        android.util.Log.w("TapNeko", "gesture on display $bgDisplay failed, falling back to input")
+        // Fallback: inject through the shell (a zero-length swipe is a tap / long press).
+        val c = { v: Int, max: Int -> v.coerceIn(0, max - 1) }
+        return VirtualScreen.inputSwipe(this, c(x1, screenWidth), c(y1, screenHeight), c(x2, screenWidth), c(y2, screenHeight), ms)
+    }
+
+    /** Gesture on the background screen; the overlay lives on the user's screen, so no touch juggling. */
+    private suspend fun backgroundGesture(p: Path, durationMs: Long): Boolean {
+        val g = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(p, 0, durationMs))
+            .setDisplayId(bgDisplay)
+            .build()
+        return suspendCancellableCoroutine { cont ->
+            val ok = dispatchGesture(g, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(true) }
+                override fun onCancelled(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(false) }
+            }, main)
+            if (!ok && cont.isActive) cont.resume(false)
+        }
+    }
 
     private fun path(x1: Int, y1: Int, x2: Int, y2: Int) = Path().apply {
         moveTo(x1.toFloat().coerceIn(0f, screenWidth - 1f), y1.toFloat().coerceIn(0f, screenHeight - 1f))
@@ -274,11 +391,11 @@ class AgentService : AccessibilityService() {
         }
     }
 
-    /** Finds a launcher app by (fuzzy) name and starts it. Returns an error message or null. */
-    fun openApp(name: String): String? {
+    /** A launcher app found by (fuzzy) name: label + package, or an error message. */
+    fun findApp(name: String): Pair<Pair<String, String>?, String?> {
         val pm = packageManager
         val q = name.trim().lowercase()
-        if (q.isEmpty()) return "app name is empty"
+        if (q.isEmpty()) return null to "app name is empty"
         val apps = pm.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
         ).map { it.loadLabel(pm).toString() to it.activityInfo.packageName }
@@ -292,8 +409,19 @@ class AgentService : AccessibilityService() {
             val hint = apps.map { it.first }
                 .filter { label -> label.any { ch -> q.contains(ch.lowercaseChar()) } }
                 .take(15)
-            return "No app named \"$name\" was found." +
-                    if (hint.isNotEmpty()) " Similar apps: ${hint.joinToString(", ")}" else ""
+            return null to ("No app named \"$name\" was found." +
+                    if (hint.isNotEmpty()) " Similar apps: ${hint.joinToString(", ")}" else "")
+        }
+        return match to null
+    }
+
+    /** Starts a launcher app found by [findApp]. Returns an error message or null. */
+    suspend fun openApp(match: Pair<String, String>): String? {
+        val pm = packageManager
+        if (background) {
+            val comp = pm.getLaunchIntentForPackage(match.second)?.component ?: return "Cannot launch ${match.first}"
+            return VirtualScreen.launch(this, match.second, comp.flattenToShortString())
+                ?.let { "Launching ${match.first} on the background screen failed: $it" }
         }
         val intent = pm.getLaunchIntentForPackage(match.second) ?: return "Cannot launch ${match.first}"
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)

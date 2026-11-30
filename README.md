@@ -38,6 +38,7 @@ TapNeko 通过无障碍服务读取屏幕，把界面元素和截图交给你配
 - **多种模型接口**：Claude（Anthropic Messages）、DeepSeek、OpenAI Responses、OpenAI 兼容的 Chat Completions，可从接口拉取模型列表。每种接口的地址、Key 和模型分开保存，切换后再切回不用重填。
 - **DeepSeek**：选「DeepSeek」并填入 API Key 即可，默认模型 `deepseek-flash`（能看截图）。`deepseek-v4-pro` 只接受文字，会自动改为只发送屏幕元素列表，不发截图。思考强度按 DeepSeek 实际支持的档位显示：默认 / 不思考 / 低 / 高 / 极限。
 - **Shizuku shell（可选）**：授权 Shizuku 并打开开关后，智能体可以以 shell 身份执行命令；只读命令直接执行，其余按审批模式处理，危险命令始终询问。
+- **后台运行（虚拟屏幕，Android 14+，需要 Shizuku）**：打开「设置 → 能力 → 后台运行」后，智能体在一块看不见的虚拟屏幕上打开应用、点按和输入，你可以同时正常使用手机。悬浮小窗实时显示后台屏幕的画面和进度，可以随时「停止」或点「前台」把它移到你的屏幕上接手。后台打开的应用会被静音；虚拟屏幕在任务之间保留（追问时接着上次的画面），空闲 15 分钟或点「关闭」后释放。限制：同一个应用不能同时出现在两块屏幕上（要用你正在前台用的应用时会先问你）；后台屏幕没有桌面、通知栏和软键盘，只有返回键；禁止截屏的页面（支付、密码）在后台是黑的。锁屏后任务仍会继续，但锁屏时预览窗不显示画面。
 - **SSH 远程电脑**：在「设置 → SSH 主机」里添加电脑（密码、导入的私钥，或应用自己生成的 Ed25519 密钥），智能体就能登录上去执行命令，比如「看看台式机硬盘还剩多少」「在服务器上看看 nginx 日志」。智能体只能连接你添加的主机；只读查询直接执行，其余命令按审批模式处理，读取密钥等凭据文件也要审批。首次连接时记住主机指纹，之后指纹变化会拒绝连接。可以给每台电脑写备注（用途、项目目录），会告诉智能体。主机可以分组（可折叠、带颜色），可以设置 SOCKS5 代理（比如手机上 Clash 的混合端口），也可以从 JSON 文件批量导入（见下方格式）。
 - **悬浮窗**：执行中显示进度和「停止」，任务结束后显示结果卡片（复制 / 详情）。
 - **一键回复提问**：智能体提问时（比如「发给哪个张三？」「要哪个规格？」），会给出几个候选回复，直接在悬浮窗上点按钮就能回复，不用回到应用打字；对话页里也会显示成可点的选项。想回复别的内容就点「自己输入」。
@@ -48,7 +49,7 @@ TapNeko 通过无障碍服务读取屏幕，把界面元素和截图交给你配
 
 - Android 11（API 30）及以上
 - 一个大模型 API（Anthropic、DeepSeek、OpenAI Responses 或任何 OpenAI 兼容服务）和 API Key
-- 可选：[Shizuku](https://shizuku.rikka.app/)，用于 shell 能力
+- 可选：[Shizuku](https://shizuku.rikka.app/)，用于 shell 能力和后台运行（后台运行还需要 Android 14+）
 - 可选：开着 SSH 服务的电脑。Android 17 及以上连接局域网里的电脑需要允许「本地网络」权限（添加主机时会请求）
 
 ### 隐私提示
@@ -122,8 +123,9 @@ BUILD_TOOLS=$HOME/Android/Sdk/build-tools/36.0.0
 | `Sessions.kt` / `Tools.kt` / `Llm.kt` | 各模型接口的会话、工具定义和 HTTP 客户端 |
 | `Conversations.kt` | 会话和消息的存储 |
 | `MainActivity.kt` / `Theme.kt` | Jetpack Compose 界面 |
-| `Overlay.kt` | 悬浮窗（进度、确认、结果卡片） |
+| `Overlay.kt` | 悬浮窗（进度、确认、结果卡片、后台屏幕预览） |
 | `ShellService.kt` / `ShizukuShell.kt` | Shizuku shell 服务 |
+| `VirtualScreen.kt` | 后台虚拟屏幕（创建、画面、启动应用、移到前台） |
 | `Ssh.kt` / `SshSettings.kt` | SSH 主机的存储、连接与执行（JSch），以及设置界面 |
 
 ---
@@ -144,6 +146,7 @@ TapNeko reads the screen through an accessibility service, hands the UI elements
 - **Several model APIs**: Claude (Anthropic Messages), DeepSeek, OpenAI Responses and OpenAI-compatible Chat Completions, with model lists fetched from the API. Each API keeps its own URL, key and model, so switching back and forth doesn't lose them.
 - **DeepSeek**: pick "DeepSeek" and enter an API key. The default model `deepseek-flash` can see screenshots; `deepseek-v4-pro` is text-only, so only the element list is sent. Effort levels match what DeepSeek supports: default / no thinking / low / high / max.
 - **Shizuku shell (optional)**: with Shizuku authorized and the switch on, the agent can run commands as the shell user. Read-only commands run directly, others follow the approval mode, and dangerous ones always ask.
+- **Background mode (virtual screen, Android 14+, needs Shizuku)**: turn on Settings → 能力 → 后台运行 and the agent opens apps, taps and types on an invisible virtual display while you keep using the phone. A small floating window shows a live picture of that screen and the progress, with Stop, and 前台 to move it to your screen and take over. Apps opened there are muted. The virtual screen stays between tasks (follow-ups continue where the last task stopped) and is released after 15 idle minutes or when you close it. Limits: an app can only be on one screen at a time (the agent asks before taking an app you have open); the background screen has no launcher, notification shade or soft keyboard, only Back; pages that block screen capture (payments, passwords) are black there. Tasks keep running while the phone is locked, but the preview shows no picture on the lock screen.
 - **SSH to your computers**: add computers under Settings → SSH hosts (password, an imported private key, or an Ed25519 key the app generates) and the agent can log in and run commands, e.g. "how much disk space is left on my desktop" or "check the nginx logs on the server". It can only reach hosts you added; read-only queries run directly, other commands follow the approval mode, and reading key or credential files needs approval too. The host key is remembered on first connect and a changed key is refused. Notes per host (purpose, project directory) are passed to the agent. Hosts can be grouped (collapsible, color-coded), use a SOCKS5 proxy (e.g. a proxy app's mixed port on the phone), or be imported from a JSON file (format below).
 - **Floating panel**: shows progress and Stop while running, and a result card (Copy / Details) when done.
 - **One-tap replies**: when the agent asks something ("Which Alex should I send it to?", "Which size?"), it offers a few candidate replies you can tap right on the floating panel; they also show as options in the chat. Tap "自己输入" to type something else.
@@ -154,7 +157,7 @@ TapNeko reads the screen through an accessibility service, hands the UI elements
 
 - Android 11 (API 30) or later
 - An LLM API (Anthropic, DeepSeek, OpenAI Responses or any OpenAI-compatible service) and an API key
-- Optional: [Shizuku](https://shizuku.rikka.app/) for shell access
+- Optional: [Shizuku](https://shizuku.rikka.app/) for shell access and background mode (which also needs Android 14+)
 - Optional: a computer running an SSH server. On Android 17 and later, reaching computers on the local network needs the "local network" permission (requested when you add a host)
 
 ### Privacy
@@ -212,8 +215,9 @@ Then:
 | `Sessions.kt` / `Tools.kt` / `Llm.kt` | Per-API sessions, tool definitions and HTTP clients |
 | `Conversations.kt` | Storage for chats and messages |
 | `MainActivity.kt` / `Theme.kt` | Jetpack Compose UI |
-| `Overlay.kt` | Floating panel (progress, confirmation, result card) |
+| `Overlay.kt` | Floating panel (progress, confirmation, result card, background screen preview) |
 | `ShellService.kt` / `ShizukuShell.kt` | Shizuku shell service |
+| `VirtualScreen.kt` | Background virtual screen (creation, frames, launching apps, moving to the main screen) |
 | `Ssh.kt` / `SshSettings.kt` | SSH host storage, connection and execution (JSch), and the settings screen |
 
 ---
