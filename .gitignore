@@ -1,0 +1,28 @@
+# Gradle / Kotlin / Android build output
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+captures/
+*.iml
+.idea/
+
+# Release artifacts and signing material
+*.apk
+*.apk.idsig
+*.aab
+*.jks
+*.keystore
+*.pass
+
+# Machine-specific build settings
+local.build.env
+
+# Tool / editor state
+.claude/
+.DS_Store
+
+# Icon drafts (the shipped icon is in app/src/main/res/mipmap-*)
+icon/*
+!icon/final.png

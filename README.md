@@ -1,0 +1,85 @@
+<p align="center"><img src="icon/final.png" width="128" alt="TapNeko icon"></p>
+
+<h1 align="center">TapNeko</h1>
+
+<p align="center">An on-device AI agent that operates your Android phone for you.<br>
+在手机上运行的 AI 智能体：你说一句话，它替你点、滑、输入。</p>
+
+---
+
+TapNeko 通过无障碍服务读取屏幕，把界面元素和截图交给你配置的大模型，再按模型的决定点击、滑动、输入，直到任务完成。整个智能体循环都跑在手机上，不需要电脑或 ADB。
+
+## 功能
+
+- **对话式任务**：ChatGPT 风格的会话界面，支持多轮追问（后续消息会带上之前的对话和操作记录）、附带图片、查看历史会话。
+- **Agent View**：每一步的思考、操作、审批和提问都以时间线形式实时展示，可展开查看细节。
+- **审批模式**（参考 Codex）：
+  - 每次询问：支付、发送、删除等敏感操作和 shell 命令都要你在悬浮窗上点「允许」。
+  - 替我审批：由一个低强度的审核模型判断放行、拒绝或交给你确认；涉及付款时始终问你。
+  - 完全放行：不再询问（会先弹出风险提示）。
+- **每个会话独立的模型和思考强度**：在输入框旁的胶囊按钮里切换，默认跟随设置。
+- **多种模型接口**：Anthropic Messages、OpenAI Responses、OpenAI 兼容的 Chat Completions，可从接口拉取模型列表。
+- **Shizuku shell（可选）**：授权 Shizuku 并打开开关后，智能体可以以 shell 身份执行命令；只读命令直接执行，其余按审批模式处理，危险命令始终询问。
+- **悬浮窗**：执行中显示进度和「停止」，任务结束后显示结果卡片（复制 / 详情）。
+- **省 token 的上下文管理**：原生工具调用、Set-of-Mark 截图标注、旧截图压缩为一行摘要、长任务自动压缩上下文。
+
+## 要求
+
+- Android 11（API 30）及以上
+- 一个大模型 API（Anthropic、OpenAI Responses 或任何 OpenAI 兼容服务）和 API Key
+- 可选：[Shizuku](https://shizuku.rikka.app/)，用于 shell 能力
+
+## 隐私提示
+
+开启无障碍服务后，当前屏幕上的内容（包括聊天记录和个人信息）以及截图会被发送到你在设置中配置的模型服务。请只使用你信任的服务，并留意敏感页面。API Key 只保存在本机的应用数据里。
+
+## 使用
+
+1. 安装 APK，打开 TapNeko，在「设置」里填写接口类型、Base URL、API Key 和模型。
+2. 按提示在系统设置里开启 TapNeko 无障碍服务（悬浮窗由无障碍服务绘制，不需要额外权限）。
+3. 回到对话页，输入任务（例如「打开设置，看看系统版本和安全补丁日期」），点发送。
+
+## 构建
+
+需要 JDK 17+ 和 Android SDK（compileSdk 37）。
+
+```bash
+./gradlew :app:assembleDebug
+```
+
+Release 构建使用 R8 压缩。签名用的 `sign.sh` 和 `build.sh` 会读取项目根目录下的 `local.build.env`（不提交到仓库），可以在里面设置：
+
+```bash
+JAVA_HOME=/path/to/jdk
+ANDROID_HOME=$HOME/Android/Sdk
+GRADLE_PROXY=127.0.0.1:7890        # 可选，Gradle 下载代理
+KEYSTORE=$HOME/keys/release.jks
+KEY_ALIAS=release
+KEY_PASS_FILE=$HOME/keys/release.pass
+BUILD_TOOLS=$HOME/Android/Sdk/build-tools/36.0.0
+```
+
+然后：
+
+```bash
+./build.sh :app:assembleRelease && ./sign.sh   # 输出 TapNeko.apk
+```
+
+## 项目结构
+
+| 文件 | 作用 |
+| --- | --- |
+| `AgentService.kt` | 无障碍服务：读屏、截图、执行手势和输入 |
+| `ScreenReader.kt` | 把窗口树整理成带编号的元素列表 |
+| `Agent.kt` | 智能体循环、审批、上下文压缩 |
+| `Sessions.kt` / `Tools.kt` / `Llm.kt` | 各模型接口的会话、工具定义和 HTTP 客户端 |
+| `Conversations.kt` | 会话和消息的存储 |
+| `MainActivity.kt` / `Theme.kt` | Jetpack Compose 界面 |
+| `Overlay.kt` | 悬浮窗（进度、确认、结果卡片） |
+| `ShellService.kt` / `ShizukuShell.kt` | Shizuku shell 服务 |
+
+## License
+
+Copyright 2026 IrisRainbowNeko
+
+Licensed under the [Apache License, Version 2.0](LICENSE).
