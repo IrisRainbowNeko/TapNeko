@@ -24,7 +24,7 @@ TapNeko reads the screen through an accessibility service, hands the UI elements
 ## Features
 
 - **Chat-style tasks**: a ChatGPT-like conversation UI with follow-ups (later messages carry the earlier conversation and actions), image attachments and chat history. After you send, the chat stays in front; the agent leaves it only when it needs the phone UI (to open an app, or to look at the page you had open before the chat). Tasks that only use SSH, shell or a direct answer never leave the chat, and once the phone part is done and only remote commands are left, the agent switches back to it.
-- **Rewind, edit and branch**: long-press a message (or tap ⋯ on a reply) to edit and resend it, rewind the chat to it (the later messages are removed and the model no longer sees them), or branch a new chat from it and keep the original as it is. Only the chat is rewound: what the agent already did on the phone stays done.
+- **Rewind, edit and branch**: the buttons under your message edit and resend it or rewind the chat to it (the later messages are removed and the model no longer sees them); the branch button under a reply starts a new chat from there and keeps the original as it is. Long-press a button to see its name. Only the chat is rewound: what the agent already did on the phone stays done.
 - **Agent View**: each step's reasoning, actions, approvals and questions are shown live as a timeline you can expand.
 - **Approval modes** (inspired by Codex):
   - Ask every time: sensitive actions (paying, sending, deleting, …) and shell commands wait for you to tap "Allow" on the floating panel.

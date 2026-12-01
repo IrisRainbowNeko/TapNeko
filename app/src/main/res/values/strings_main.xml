@@ -171,7 +171,6 @@
     <string name="m_shizuku_setup_go">Set it up</string>
     <string name="m_shizuku_setup_task">Set up Shizuku for me with the \"Set up Shizuku\" skill so TapNeko can use it.</string>
     <!-- Message menu: rewind, edit & resend, branch -->
-    <string name="m_msg_actions">Message options</string>
     <string name="m_edit_resend">Edit and resend</string>
     <string name="m_rewind_here">Rewind to here</string>
     <string name="m_branch_here">Branch from here</string>

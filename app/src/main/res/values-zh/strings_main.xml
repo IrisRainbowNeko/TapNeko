@@ -168,7 +168,6 @@
     <string name="m_shizuku_setup_go">开始配置</string>
     <string name="m_shizuku_setup_task">按「配置 Shizuku」技能帮我安装并启动 Shizuku，让 TapNeko 可以使用它。</string>
     <!-- 消息菜单：回退、编辑重发、分支 -->
-    <string name="m_msg_actions">消息操作</string>
     <string name="m_edit_resend">编辑并重发</string>
     <string name="m_rewind_here">回退到这里</string>
     <string name="m_branch_here">从这里分支</string>

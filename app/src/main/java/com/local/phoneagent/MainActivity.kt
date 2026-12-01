@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -74,7 +75,6 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -110,6 +110,11 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.PlainTooltip
+import androidx.compose.material3.TooltipAnchorPosition
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -149,8 +154,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -614,19 +617,20 @@ private class TurnActions(
     val onBranch: () -> Unit,
 )
 
+/** A small icon button under a message, named by a long-press tooltip; while a task runs it only says why it's off. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TurnMenu(expanded: Boolean, onDismiss: () -> Unit, actions: TurnActions?, onCopy: (() -> Unit)? = null) {
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        if (onCopy != null) DropdownMenuItem(text = { Text(stringResource(R.string.m_copy)) }, onClick = { onDismiss(); onCopy() })
-        if (actions == null) return@DropdownMenu
-        val on = actions.enabled
-        DropdownMenuItem(text = { Text(stringResource(R.string.m_edit_resend)) }, enabled = on, onClick = { onDismiss(); actions.onEdit() })
-        actions.onRewind?.let { r ->
-            DropdownMenuItem(text = { Text(stringResource(R.string.m_rewind_here)) }, enabled = on, onClick = { onDismiss(); r() })
+private fun MsgIcon(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    val ctx = LocalContext.current
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberTooltipPositionProvider(TooltipAnchorPosition.Above),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = rememberTooltipState(),
+    ) {
+        IconButton(onClick = { if (enabled) onClick() else toast(ctx, ctx.getString(R.string.m_rewrite_busy)) }, Modifier.size(36.dp)) {
+            Icon(icon, label, Modifier.size(18.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f))
         }
-        DropdownMenuItem(text = { Text(stringResource(R.string.m_branch_here)) }, enabled = on, onClick = { onDismiss(); actions.onBranch() })
-        if (!on) Text(stringResource(R.string.m_rewrite_busy), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(max = 220.dp).padding(horizontal = 12.dp, vertical = 8.dp))
     }
 }
 
@@ -707,34 +711,26 @@ private fun EmptyState(onPick: (String) -> Unit) {
 @Composable
 private fun UserMessage(t: TurnView, actions: TurnActions?, onView: (String) -> Unit) {
     val ctx = LocalContext.current
-    val haptic = LocalHapticFeedback.current
-    var menu by remember { mutableStateOf(false) }
-    val onCopy: (() -> Unit)? = t.text.takeIf { it.isNotBlank() }?.let { s -> { copy(ctx, s) } }
-    // Long press opens the message menu (copy, edit & resend, rewind, branch).
-    val openMenu: (() -> Unit)? = if (actions == null && onCopy == null) null else ({
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress); menu = true
-    })
     val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp)
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        Box {
-            Column(horizontalAlignment = Alignment.End) {
-                if (t.images.isNotEmpty()) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        t.images.forEach { Thumb(it, 112.dp, onLongClick = openMenu) { onView(it) } }
-                    }
-                    if (t.text.isNotBlank()) Spacer(Modifier.height(6.dp))
-                }
-                if (t.text.isNotBlank()) Surface(
-                    shape = shape,
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    modifier = Modifier.widthIn(max = 300.dp).clip(shape).combinedClickable(
-                        onClick = {}, onLongClick = openMenu, onLongClickLabel = stringResource(R.string.m_msg_actions)),
-                ) {
-                    Text(t.text, Modifier.padding(horizontal = 16.dp, vertical = 11.dp), style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer)
-                }
+        if (t.images.isNotEmpty()) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                t.images.forEach { Thumb(it, 112.dp) { onView(it) } }
             }
-            TurnMenu(menu, { menu = false }, actions, onCopy)
+            if (t.text.isNotBlank()) Spacer(Modifier.height(6.dp))
+        }
+        if (t.text.isNotBlank()) Surface(shape = shape, color = MaterialTheme.colorScheme.secondaryContainer,
+            modifier = Modifier.widthIn(max = 300.dp)) {
+            Text(t.text, Modifier.padding(horizontal = 16.dp, vertical = 11.dp), style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSecondaryContainer)
+        }
+        // copy, edit & resend, rewind (not on the last turn: nothing comes after it)
+        Row(Modifier.padding(top = 2.dp)) {
+            if (t.text.isNotBlank()) MsgIcon(AppIcons.Copy, stringResource(R.string.m_copy)) { copy(ctx, t.text) }
+            if (actions != null) {
+                MsgIcon(Icons.Default.Edit, stringResource(R.string.m_edit_resend), actions.enabled, actions.onEdit)
+                actions.onRewind?.let { MsgIcon(AppIcons.Rewind, stringResource(R.string.m_rewind_here), actions.enabled, it) }
+            }
         }
     }
 }
@@ -765,16 +761,6 @@ private fun AgentMessage(
                 else -> R.string.m_state_unfinished to cs.error
             }
             Text(stringResource(label), style = MaterialTheme.typography.labelMedium, color = color)
-            if (actions != null && !t.live) {
-                Spacer(Modifier.weight(1f))
-                var menu by remember { mutableStateOf(false) }
-                Box {
-                    IconButton(onClick = { menu = true }, Modifier.size(28.dp)) {
-                        Icon(Icons.Default.MoreVert, stringResource(R.string.m_msg_actions), Modifier.size(18.dp), tint = cs.onSurfaceVariant)
-                    }
-                    TurnMenu(menu, { menu = false }, actions)
-                }
-            }
         }
         Spacer(Modifier.height(10.dp))
 
@@ -826,19 +812,13 @@ private fun AgentMessage(
             Text(stringResource(R.string.m_interrupted_text), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
         }
 
-        if (!t.live) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (result != null) TextButton(onClick = { copy(ctx, plain(result)) }, contentPadding = PaddingValues(horizontal = 10.dp)) {
-                Text(stringResource(R.string.m_copy), style = MaterialTheme.typography.labelLarge)
-            }
-            if (isLast && !snap.running) TextButton(onClick = onRetry, contentPadding = PaddingValues(horizontal = 10.dp)) {
-                Icon(Icons.Default.Refresh, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp))
-                Text(stringResource(R.string.m_run_again), style = MaterialTheme.typography.labelLarge)
-            }
+        if (!t.live) Row(Modifier.padding(top = 4.dp).offset(x = (-8).dp), verticalAlignment = Alignment.CenterVertically) {
+            if (result != null) MsgIcon(AppIcons.Copy, stringResource(R.string.m_copy)) { copy(ctx, plain(result)) }
+            if (isLast && !snap.running) MsgIcon(Icons.Default.Refresh, stringResource(R.string.m_run_again), onClick = onRetry)
             // A finished task that actually used the phone can become a skill.
-            if (t.status == ChatTurn.DONE && t.events.any { it.type == "action" }) TextButton(onClick = onSaveSkill,
-                contentPadding = PaddingValues(horizontal = 10.dp)) {
-                Text(stringResource(R.string.m_save_as_skill), style = MaterialTheme.typography.labelLarge)
-            }
+            if (t.status == ChatTurn.DONE && t.events.any { it.type == "action" })
+                MsgIcon(AppIcons.SaveSkill, stringResource(R.string.m_save_as_skill), onClick = onSaveSkill)
+            if (actions != null) MsgIcon(AppIcons.Branch, stringResource(R.string.m_branch_here), actions.enabled, actions.onBranch)
             Spacer(Modifier.weight(1f))
             if (t.endedAt > 0) Text(pluralStringResource(R.plurals.m_steps_count, t.steps, t.steps) + " · " + secs(ctx, t.endedAt - t.startedAt),
                 style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
