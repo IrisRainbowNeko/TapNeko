@@ -170,4 +170,26 @@
     <string name="m_shizuku_setup_text">TapNeko can install Shizuku and start it with wireless debugging, no computer needed. It asks before installing anything; you may need to enter your lock-screen PIN when developer options are turned on. The phone must be on Wi-Fi. After every reboot Shizuku has to be started again.</string>
     <string name="m_shizuku_setup_go">Set it up</string>
     <string name="m_shizuku_setup_task">Set up Shizuku for me with the \"Set up Shizuku\" skill so TapNeko can use it.</string>
+    <!-- Message menu: rewind, edit & resend, branch -->
+    <string name="m_msg_actions">Message options</string>
+    <string name="m_edit_resend">Edit and resend</string>
+    <string name="m_rewind_here">Rewind to here</string>
+    <string name="m_branch_here">Branch from here</string>
+    <string name="m_rewrite_busy">Available once the running task ends</string>
+    <string name="m_rewind_title">Rewind to this message?</string>
+    <plurals name="m_rewind_text">
+        <item quantity="one">The message after this one and its reply will be removed from this chat; TapNeko won\'t see them anymore. Anything it already did on the phone is not undone.\n\nTo keep them, use \"Branch from here\" instead.</item>
+        <item quantity="other">The %d messages after this one and their replies will be removed from this chat; TapNeko won\'t see them anymore. Anything it already did on the phone is not undone.\n\nTo keep them, use \"Branch from here\" instead.</item>
+    </plurals>
+    <string name="m_rewind">Rewind</string>
+    <string name="m_rewound">Rewound</string>
+    <string name="m_branched">Opened a branch of this chat</string>
+    <string name="m_branch_title">[Branch] %1$s</string>
+    <string name="m_editing_title">Editing message</string>
+    <string name="m_editing_note_last">Sending replaces this message and its reply. What was done on the phone stays done.</string>
+    <plurals name="m_editing_note">
+        <item quantity="one">Sending replaces this message and the next one, with their replies. What was done on the phone stays done.</item>
+        <item quantity="other">Sending replaces this message and the %d after it, with their replies. What was done on the phone stays done.</item>
+    </plurals>
+    <string name="m_cancel_edit">Cancel editing</string>
 </resources>

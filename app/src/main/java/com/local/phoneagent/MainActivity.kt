@@ -23,6 +23,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,11 +68,13 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Create
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -122,7 +125,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -140,7 +146,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.annotation.StringRes
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -423,7 +436,7 @@ private fun ChatScreen(
 ) {
     val ctx = LocalContext.current
     var draft by rememberSaveable { mutableStateOf("") }
-    val attachments = remember { mutableStateListOf<String>() }
+    val attachments = rememberSaveable(saver = PathListSaver) { mutableStateListOf() }
     var viewing by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
@@ -439,9 +452,50 @@ private fun ChatScreen(
         }
     }
 
-    fun send(text: String, images: List<String>) {
+    // Edit & resend: the composer holds the message being edited (what was typed before is set aside and comes
+    // back afterwards); sending replaces that message and everything after it.
+    var editConv by rememberSaveable { mutableStateOf<String?>(null) }
+    var editTurn by rememberSaveable { mutableStateOf<String?>(null) }
+    var savedDraft by rememberSaveable { mutableStateOf("") }
+    val savedAttachments = rememberSaveable(saver = PathListSaver) { mutableStateListOf() }
+    val editIndex = editTurn?.takeIf { editConv == snap.conversationId }
+        ?.let { id -> snap.turns.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
+    var confirmRewind by remember { mutableStateOf<String?>(null) }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    fun endEdit() {
+        if (editTurn == null) return
+        editTurn = null; editConv = null
+        draft = savedDraft; savedDraft = ""
+        attachments.clear(); attachments.addAll(savedAttachments); savedAttachments.clear()
+    }
+
+    fun startEdit(t: TurnView) {
+        if (editTurn == null) { savedDraft = draft; savedAttachments.clear(); savedAttachments.addAll(attachments) }
+        editConv = snap.conversationId; editTurn = t.id
+        draft = t.text
+        attachments.clear(); attachments.addAll(t.images.filter { java.io.File(it).isFile }.take(MAX_ATTACHMENTS))
+    }
+
+    // Nothing can be rewritten while a task runs; another chat (or the edited message going away) ends the edit.
+    LaunchedEffect(snap.running, snap.conversationId, editIndex) { if (editTurn != null && (snap.running || editIndex == null)) endEdit() }
+    LaunchedEffect(editTurn) {
+        if (editTurn == null) return@LaunchedEffect
+        kotlinx.coroutines.delay(150) // let the menu's popup give the focus back first
+        runCatching { focus.requestFocus() }
+        keyboard?.show()
+    }
+
+    fun branch(turnId: String) {
+        endEdit()
+        toast(ctx, ctx.getString(if (ChatStore.branch(ctx, turnId) == null) R.string.m_rewrite_busy else R.string.m_branched))
+    }
+
+    /** [replaceId]: the turn being edited; it and every turn after it are replaced by this message. */
+    fun send(text: String, images: List<String>, replaceId: String? = null) {
         val agent = AgentService.instance?.agent
-        if (snap.waiting && agent != null) {
+        if (snap.waiting && agent != null && replaceId == null) {
             if (text.isBlank()) return
             agent.provideReply(text.trim())
             draft = ""
@@ -452,10 +506,10 @@ private fun ChatScreen(
         if (text.isBlank() && images.isEmpty()) return
         val run = ChatStore.effectiveConfig(cfg)
         if (run.apiKey.isBlank() || run.model.isBlank()) { toast(ctx, ctx.getString(R.string.m_fill_key_model)); openSettings(); return }
-        val (conv, turn) = ChatStore.addTurn(ctx, text.trim(), images)
+        val (conv, turn) = if (replaceId == null) ChatStore.addTurn(ctx, text.trim(), images)
+            else ChatStore.replaceFrom(ctx, replaceId, text.trim(), images) ?: return toast(ctx, ctx.getString(R.string.m_rewrite_busy))
         svc.startTask(conv, turn, run)
-        draft = ""
-        attachments.clear()
+        if (replaceId != null) endEdit() else { draft = ""; attachments.clear() }
         // Stay in the chat: the agent leaves it itself (open_app / hide_chat) only when it needs the phone screen.
     }
 
@@ -501,10 +555,18 @@ private fun ChatScreen(
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                 ) {
+                    // Eval conversations (adb harness) are never rewritten.
+                    val rewritable = snap.conversationId?.startsWith(ChatStore.EVAL_PREFIX) == false
                     itemsIndexed(snap.turns, key = { _, t -> t.id }) { i, t ->
+                        val actions = if (!rewritable) null else TurnActions(
+                            enabled = !snap.running,
+                            onEdit = { startEdit(t) },
+                            onRewind = if (i < snap.turns.size - 1) ({ confirmRewind = t.id }) else null,
+                            onBranch = { branch(t.id) },
+                        )
                         Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                            UserMessage(t) { viewing = it }
-                            AgentMessage(t, snap, isLast = i == snap.turns.size - 1,
+                            UserMessage(t, actions) { viewing = it }
+                            AgentMessage(t, snap, isLast = i == snap.turns.size - 1, actions = actions,
                                 onRetry = { send(t.text, t.images) }, onReply = { send(it, emptyList()) },
                                 onSaveSkill = { drafter.start(ctx, scope, cfg, t.id) })
                         }
@@ -516,16 +578,62 @@ private fun ChatScreen(
                 attachments = attachments, onRemove = { attachments.remove(it) }, onView = { viewing = it },
                 onAttach = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                 snap = snap, cfg = cfg, setCfg = setCfg,
-                onSend = { send(draft, attachments.toList()) },
+                editAfter = editIndex?.let { snap.turns.size - 1 - it }, onCancelEdit = { endEdit() }, focus = focus,
+                onSend = { send(draft, attachments.toList(), editIndex?.let { editTurn }) },
                 onStop = { AgentService.instance?.stopTask(ctx.getString(R.string.m_stop_reason_user)) },
             )
         }
     }
     viewing?.let { ImageViewer(it) { viewing = null } }
     SkillDraftDialogs(drafter)
+    confirmRewind?.let { id ->
+        val after = snap.turns.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { snap.turns.size - 1 - it } ?: 0
+        if (after > 0) AlertDialog(
+            onDismissRequest = { confirmRewind = null },
+            title = { Text(stringResource(R.string.m_rewind_title)) },
+            text = { Text(pluralStringResource(R.plurals.m_rewind_text, after, after)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRewind = null
+                    endEdit()
+                    toast(ctx, ctx.getString(if (ChatStore.rewindAfter(ctx, id) == null) R.string.m_rewrite_busy else R.string.m_rewound))
+                }) { Text(stringResource(R.string.m_rewind), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmRewind = null }) { Text(stringResource(R.string.m_cancel)) } },
+        )
+    }
+}
+
+/** The message menu of one turn (user message + reply); null on eval conversations. */
+private class TurnActions(
+    /** False while a task runs: the conversation can't be rewritten then. */
+    val enabled: Boolean,
+    val onEdit: () -> Unit,
+    /** Null on the last turn: there is nothing after it to drop. */
+    val onRewind: (() -> Unit)?,
+    val onBranch: () -> Unit,
+)
+
+@Composable
+private fun TurnMenu(expanded: Boolean, onDismiss: () -> Unit, actions: TurnActions?, onCopy: (() -> Unit)? = null) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (onCopy != null) DropdownMenuItem(text = { Text(stringResource(R.string.m_copy)) }, onClick = { onDismiss(); onCopy() })
+        if (actions == null) return@DropdownMenu
+        val on = actions.enabled
+        DropdownMenuItem(text = { Text(stringResource(R.string.m_edit_resend)) }, enabled = on, onClick = { onDismiss(); actions.onEdit() })
+        actions.onRewind?.let { r ->
+            DropdownMenuItem(text = { Text(stringResource(R.string.m_rewind_here)) }, enabled = on, onClick = { onDismiss(); r() })
+        }
+        DropdownMenuItem(text = { Text(stringResource(R.string.m_branch_here)) }, enabled = on, onClick = { onDismiss(); actions.onBranch() })
+        if (!on) Text(stringResource(R.string.m_rewrite_busy), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(max = 220.dp).padding(horizontal = 12.dp, vertical = 8.dp))
+    }
 }
 
 private const val MAX_ATTACHMENTS = 4
+
+/** Keeps picked images (and a message being edited) across activity recreation. */
+private val PathListSaver = listSaver<SnapshotStateList<String>, String>({ it.toList() }, { it.toMutableStateList() })
 
 @Composable
 private fun ServiceBanner() {
@@ -597,36 +705,52 @@ private fun EmptyState(onPick: (String) -> Unit) {
 // ---- messages
 
 @Composable
-private fun UserMessage(t: TurnView, onView: (String) -> Unit) {
+private fun UserMessage(t: TurnView, actions: TurnActions?, onView: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    var menu by remember { mutableStateOf(false) }
+    val onCopy: (() -> Unit)? = t.text.takeIf { it.isNotBlank() }?.let { s -> { copy(ctx, s) } }
+    // Long press opens the message menu (copy, edit & resend, rewind, branch).
+    val openMenu: (() -> Unit)? = if (actions == null && onCopy == null) null else ({
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress); menu = true
+    })
+    val shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp)
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
-        if (t.images.isNotEmpty()) {
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                t.images.forEach { Thumb(it, 112.dp) { onView(it) } }
+        Box {
+            Column(horizontalAlignment = Alignment.End) {
+                if (t.images.isNotEmpty()) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        t.images.forEach { Thumb(it, 112.dp, onLongClick = openMenu) { onView(it) } }
+                    }
+                    if (t.text.isNotBlank()) Spacer(Modifier.height(6.dp))
+                }
+                if (t.text.isNotBlank()) Surface(
+                    shape = shape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.widthIn(max = 300.dp).clip(shape).combinedClickable(
+                        onClick = {}, onLongClick = openMenu, onLongClickLabel = stringResource(R.string.m_msg_actions)),
+                ) {
+                    Text(t.text, Modifier.padding(horizontal = 16.dp, vertical = 11.dp), style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer)
+                }
             }
-            if (t.text.isNotBlank()) Spacer(Modifier.height(6.dp))
-        }
-        if (t.text.isNotBlank()) Surface(
-            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            modifier = Modifier.widthIn(max = 300.dp),
-        ) {
-            SelectionContainer {
-                Text(t.text, Modifier.padding(horizontal = 16.dp, vertical = 11.dp), style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer)
-            }
+            TurnMenu(menu, { menu = false }, actions, onCopy)
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AgentMessage(t: TurnView, snap: Snap, isLast: Boolean, onRetry: () -> Unit, onReply: (String) -> Unit, onSaveSkill: () -> Unit) {
+private fun AgentMessage(
+    t: TurnView, snap: Snap, isLast: Boolean, actions: TurnActions?,
+    onRetry: () -> Unit, onReply: (String) -> Unit, onSaveSkill: () -> Unit,
+) {
     val ctx = LocalContext.current
     val cs = MaterialTheme.colorScheme
     val extra = LocalExtraColors.current
     val waiting = t.live && snap.waiting
     Column(Modifier.fillMaxWidth()) {
-        // header: avatar, name, state
+        // header: avatar, name, state, message menu
         Row(verticalAlignment = Alignment.CenterVertically) {
             Image(painterResource(R.mipmap.ic_launcher_bg), null, Modifier.size(24.dp).clip(RoundedCornerShape(8.dp)))
             Spacer(Modifier.width(8.dp))
@@ -641,6 +765,16 @@ private fun AgentMessage(t: TurnView, snap: Snap, isLast: Boolean, onRetry: () -
                 else -> R.string.m_state_unfinished to cs.error
             }
             Text(stringResource(label), style = MaterialTheme.typography.labelMedium, color = color)
+            if (actions != null && !t.live) {
+                Spacer(Modifier.weight(1f))
+                var menu by remember { mutableStateOf(false) }
+                Box {
+                    IconButton(onClick = { menu = true }, Modifier.size(28.dp)) {
+                        Icon(Icons.Default.MoreVert, stringResource(R.string.m_msg_actions), Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                    }
+                    TurnMenu(menu, { menu = false }, actions)
+                }
+            }
         }
         Spacer(Modifier.height(10.dp))
 
@@ -806,10 +940,15 @@ private fun Composer(
     draft: String, onDraft: (String) -> Unit,
     attachments: List<String>, onRemove: (String) -> Unit, onView: (String) -> Unit, onAttach: () -> Unit,
     snap: Snap, cfg: AgentConfig, setCfg: (AgentConfig) -> Unit,
+    /** While editing a message: how many turns come after it (they are replaced too); null otherwise. */
+    editAfter: Int?, onCancelEdit: () -> Unit, focus: FocusRequester,
     onSend: () -> Unit, onStop: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val busy = snap.running && !snap.waiting
+    // Held as a TextFieldValue so text put in from outside (a message to edit) starts with the cursor at its end.
+    var field by remember { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
+    val value = if (field.text == draft) field else TextFieldValue(draft, TextRange(draft.length))
     Surface(
         shape = RoundedCornerShape(28.dp),
         color = cs.surfaceContainerHigh,
@@ -818,6 +957,19 @@ private fun Composer(
         Column(Modifier.padding(top = 6.dp)) {
             if (snap.waiting) Text(stringResource(R.string.m_reply_to_question), style = MaterialTheme.typography.labelMedium, color = LocalExtraColors.current.warning,
                 modifier = Modifier.padding(start = 20.dp, top = 6.dp))
+            if (editAfter != null && !snap.running) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Edit, null, Modifier.size(16.dp), tint = cs.primary)
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.m_editing_title), style = MaterialTheme.typography.labelMedium, color = cs.primary)
+                    Text(if (editAfter == 0) stringResource(R.string.m_editing_note_last) else pluralStringResource(R.plurals.m_editing_note, editAfter, editAfter),
+                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                }
+                IconButton(onClick = onCancelEdit, Modifier.size(36.dp)) {
+                    Icon(Icons.Default.Close, stringResource(R.string.m_cancel_edit), Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                }
+            }
             if (attachments.isNotEmpty() && !snap.waiting) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, top = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -833,8 +985,8 @@ private fun Composer(
                 }
             }
             TextField(
-                value = draft, onValueChange = onDraft,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                value = value, onValueChange = { field = it; onDraft(it.text) },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).focusRequester(focus),
                 placeholder = {
                     Text(stringResource(when {
                         snap.waiting -> R.string.m_hint_reply
@@ -1063,12 +1215,12 @@ private fun ModelPage(snap: Snap, cfg: AgentConfig, effort: String, onBack: () -
 // ---- images
 
 @Composable
-private fun Thumb(path: String, size: Dp, onClick: () -> Unit) {
+private fun Thumb(path: String, size: Dp, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val bmp by produceState<ImageBitmap?>(null, path) {
         value = withContext(Dispatchers.IO) { ChatStore.thumbnail(path, 384)?.asImageBitmap() }
     }
     Box(Modifier.size(size).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainerHighest)
-        .clickable(onClick = onClick)) {
+        .combinedClickable(onLongClick = onLongClick, onClick = onClick)) {
         bmp?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
 }

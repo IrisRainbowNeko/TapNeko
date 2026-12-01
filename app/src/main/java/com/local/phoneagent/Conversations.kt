@@ -207,6 +207,90 @@ object ChatStore {
         return c to t
     }
 
+    // ---- rewind / edit & resend / branch
+    //
+    // The model's context is rebuilt from [Conversation.turns] at the start of every run (Agent.history), so
+    // changing the turn list changes what the model sees next time, exactly as the chat shows it. Only the chat
+    // is rewound: what the agent already did on the phone stays done. None of this runs while a task is running
+    // (the agent mutates its conversation in place), nor on eval conversations, which belong to the adb harness.
+
+    /** Whether [c] may be rewound, edited or branched right now. */
+    fun canRewrite(c: Conversation?): Boolean =
+        c != null && !c.id.startsWith(EVAL_PREFIX) && AgentService.instance?.isRunning != true
+
+    /** Rewind: drops every turn after [turnId] in the conversation on screen. Returns how many, or null if not allowed. */
+    fun rewindAfter(ctx: Context, turnId: String): Int? {
+        val c = current?.takeIf { canRewrite(it) } ?: return null
+        val i = c.turns.indexOfFirst { it.id == turnId }.takeIf { it >= 0 } ?: return null
+        val n = dropFrom(ctx, c, i + 1, keepImages = emptyList())
+        if (n > 0) {
+            c.updatedAt = System.currentTimeMillis()
+            save(ctx, c)
+            AgentBus.notifyChanged()
+        }
+        return n
+    }
+
+    /**
+     * Edit & resend: replaces [turnId] and every turn after it with a new user message (the caller starts the
+     * run). [images] may reuse the edited turn's attachments. Returns null if not allowed.
+     */
+    fun replaceFrom(ctx: Context, turnId: String, text: String, images: List<String>): Pair<Conversation, ChatTurn>? {
+        val c = current?.takeIf { canRewrite(it) } ?: return null
+        val i = c.turns.indexOfFirst { it.id == turnId }.takeIf { it >= 0 } ?: return null
+        dropFrom(ctx, c, i, keepImages = images)
+        // The title came from the first message; follow it when that is the one edited (a branch stays marked).
+        if (i == 0) c.title = titleFor(text, images).let { if (c.title.startsWith(branchPrefix())) Res.str(R.string.m_branch_title, it) else it }
+        return addTurn(ctx, text, images)
+    }
+
+    /** The branch marker goes in front, so it still shows when a long title is cut off in the list and top bar. */
+    private fun branchPrefix() = Res.str(R.string.m_branch_title, "")
+
+    /**
+     * Branch: copies the conversation on screen up to and including [turnId] into a new conversation (own turn ids,
+     * own copies of the images) and opens it. The original is left as it was. Returns null if not allowed.
+     */
+    fun branch(ctx: Context, turnId: String): Conversation? {
+        val src = current?.takeIf { canRewrite(it) } ?: return null
+        val i = src.turns.indexOfFirst { it.id == turnId }.takeIf { it >= 0 } ?: return null
+        val now = System.currentTimeMillis()
+        val base = src.title.removePrefix(branchPrefix()).ifBlank { src.title }
+        val b = Conversation(UUID.randomUUID().toString(), Res.str(R.string.m_branch_title, base), now)
+        b.model = src.model; b.effort = src.effort; b.modelProvider = src.modelProvider
+        src.turns.take(i + 1).forEach { t ->
+            val o = t.toJson()
+                .put("id", UUID.randomUUID().toString())
+                // A missing or uncopyable image is dropped, so the branch never shares a file with the original.
+                .put("images", JSONArray(t.images.mapNotNull { copyImage(ctx, it) }))
+            b.turns += ChatTurn.from(o)
+        }
+        save(ctx, b)
+        show(ctx, b)
+        return b
+    }
+
+    /** Removes turns [from].. of [c] and deletes their images unless still used. Returns how many were removed. */
+    private fun dropFrom(ctx: Context, c: Conversation, from: Int, keepImages: Collection<String>): Int {
+        val dropped = c.turns.drop(from)
+        if (dropped.isEmpty()) return 0
+        c.turns.removeAll(dropped.toSet())
+        val used = c.turns.flatMapTo(HashSet(keepImages)) { it.images }
+        val attachments = imageDir(ctx).canonicalFile
+        dropped.flatMap { it.images }.filter { it !in used }.forEach { p ->
+            val f = File(p)
+            if (runCatching { f.canonicalFile.parentFile == attachments }.getOrDefault(false)) f.delete()
+        }
+        return dropped.size
+    }
+
+    private fun copyImage(ctx: Context, path: String): String? = runCatching {
+        val src = File(path).takeIf { it.isFile } ?: return null
+        val f = File(imageDir(ctx), UUID.randomUUID().toString() + ".jpg")
+        src.copyTo(f)
+        f.absolutePath
+    }.getOrNull()
+
     private fun titleFor(text: String, images: List<String>): String {
         val t = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim() ?: ""
         return when {

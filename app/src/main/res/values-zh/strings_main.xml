@@ -167,4 +167,24 @@
     <string name="m_shizuku_setup_text">TapNeko 可以帮你安装 Shizuku，并用无线调试启动它，不需要电脑。安装前会先问你；开启开发者选项时可能需要你输入锁屏密码。手机需要连着 Wi-Fi。以后每次重启手机都要重新启动 Shizuku。</string>
     <string name="m_shizuku_setup_go">开始配置</string>
     <string name="m_shizuku_setup_task">按「配置 Shizuku」技能帮我安装并启动 Shizuku，让 TapNeko 可以使用它。</string>
+    <!-- 消息菜单：回退、编辑重发、分支 -->
+    <string name="m_msg_actions">消息操作</string>
+    <string name="m_edit_resend">编辑并重发</string>
+    <string name="m_rewind_here">回退到这里</string>
+    <string name="m_branch_here">从这里分支</string>
+    <string name="m_rewrite_busy">任务结束后才能回退、编辑或分支</string>
+    <string name="m_rewind_title">回退到这条消息？</string>
+    <plurals name="m_rewind_text">
+        <item quantity="other">这条之后的 %d 条消息和回复会从这个对话里删除，TapNeko 之后也看不到它们。它已经在手机上做过的操作不会被撤销。\n\n想保留它们，可以改用「从这里分支」。</item>
+    </plurals>
+    <string name="m_rewind">回退</string>
+    <string name="m_rewound">已回退</string>
+    <string name="m_branched">已打开这个对话的分支</string>
+    <string name="m_branch_title">【分支】%1$s</string>
+    <string name="m_editing_title">编辑消息</string>
+    <string name="m_editing_note_last">发送后会替换这条消息和它的回复。手机上已经做过的操作不会撤销。</string>
+    <plurals name="m_editing_note">
+        <item quantity="other">发送后会替换这条消息及之后的 %d 条消息（连同回复）。手机上已经做过的操作不会撤销。</item>
+    </plurals>
+    <string name="m_cancel_edit">取消编辑</string>
 </resources>
