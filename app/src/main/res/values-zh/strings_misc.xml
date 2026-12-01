@@ -57,4 +57,14 @@
     <string name="upd_checksum_failed">文件校验失败（SHA-256 不一致），已删除</string>
     <string name="upd_install_failed">安装失败：%1$s</string>
     <string name="upd_error_code">错误 %1$d</string>
+    <!-- 银行模式快捷开关（BankMode.kt） -->
+    <string name="bank_tile_label">银行模式</string>
+    <string name="bank_tile_on">已开启</string>
+    <string name="bank_tile_off">未开启</string>
+    <string name="bank_off_shizuku">已恢复原样。关掉 USB 调试时 Shizuku 停了，请在 Shizuku 里重新启动（后台运行和 shell 要用它）</string>
+    <string name="bank_open_shizuku">打开 Shizuku</string>
+    <string name="bank_need_shizuku">第一次使用银行模式需要 Shizuku：请先启动 Shizuku 并授权 TapNeko，再点一次</string>
+    <string name="bank_grant_failed">没能通过 Shizuku 拿到修改开发者选项的权限</string>
+    <string name="bank_busy">有任务正在运行，等它结束再开银行模式</string>
+    <string name="bank_failed">没能修改设置：%1$s</string>
 </resources>

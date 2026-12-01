@@ -107,6 +107,9 @@
     <string name="m_background_mode">Background mode (virtual screen)</string>
     <string name="m_background_unsupported">Requires Android 14 or later</string>
     <string name="m_background_needs_shizuku">Requires Shizuku. The agent works on an invisible virtual screen while you keep using your phone</string>
+    <string name="m_bank_tile">Bank mode switch</string>
+    <string name="m_bank_tile_desc">Some banking apps refuse to run while developer options or USB debugging are on, or while apps not from an app store (TapNeko too) have accessibility on. This adds a switch to the Quick Settings panel: tap it to turn those off for a while, tap again to put everything back as it was</string>
+    <string name="m_bank_tile_add">Add</string>
     <string name="m_background_desc">The agent works on an invisible virtual screen while you keep using your phone; the floating panel shows a small preview</string>
     <string name="m_max_steps">Max steps</string>
     <string name="m_max_steps_desc">Stops automatically when reached. Tap the number to type a value; 0 means no limit</string>

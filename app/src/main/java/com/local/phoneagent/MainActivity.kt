@@ -1355,6 +1355,22 @@ private fun SettingsScreen(shizuku: ShizukuShell.State, cfg: AgentConfig, setCfg
                 else -> R.string.m_background_desc
             }), cfg.background) { setCfg(cfg.copy(background = it)) }
             HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                val ctx = LocalContext.current
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(stringResource(R.string.m_bank_tile), style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.m_bank_tile_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    OutlinedButton(onClick = {
+                        // The system asks the user; already added shows nothing.
+                        ctx.getSystemService(android.app.StatusBarManager::class.java).requestAddTileService(
+                            android.content.ComponentName(ctx, BankModeTile::class.java), ctx.getString(R.string.bank_tile_label),
+                            android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.ic_tile_bank), ctx.mainExecutor) { }
+                    }) { Text(stringResource(R.string.m_bank_tile_add)) }
+                }
+                HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            }
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.m_max_steps), style = MaterialTheme.typography.bodyLarge)

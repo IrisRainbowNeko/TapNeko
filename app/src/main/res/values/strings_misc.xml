@@ -57,4 +57,14 @@
     <string name="upd_checksum_failed">File check failed (SHA-256 mismatch), deleted</string>
     <string name="upd_install_failed">Install failed: %1$s</string>
     <string name="upd_error_code">error %1$d</string>
+    <!-- Bank mode quick settings tile (BankMode.kt) -->
+    <string name="bank_tile_label">Bank mode</string>
+    <string name="bank_tile_on">On</string>
+    <string name="bank_tile_off">Off</string>
+    <string name="bank_off_shizuku">Everything is back as it was. Shizuku stopped when USB debugging was turned off: start it again in Shizuku (background mode and the shell tool need it)</string>
+    <string name="bank_open_shizuku">Open Shizuku</string>
+    <string name="bank_need_shizuku">The first time, bank mode needs Shizuku: start Shizuku and allow TapNeko, then try again</string>
+    <string name="bank_grant_failed">Couldn\'t get the permission to change developer options through Shizuku</string>
+    <string name="bank_busy">A task is running: turn on bank mode after it ends</string>
+    <string name="bank_failed">Couldn\'t change the settings: %1$s</string>
 </resources>
