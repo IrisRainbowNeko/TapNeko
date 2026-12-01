@@ -80,6 +80,8 @@ class Agent(
 
     /** "#step action → result" (English, for the model), kept for the whole task and replayed (tail) into new segments. */
     private val actionLog = mutableListOf<String>()
+    /** The start of the model's text each step (its reasoning), replayed with the actions into new segments. */
+    private val stepThoughts = mutableMapOf<Int, String>()
     var plan: List<String> = emptyList(); private set
     var planCurrent = 0; private set
     private var notes = ""
@@ -196,7 +198,9 @@ class Agent(
         if (skills.isNotEmpty()) log(Res.str(R.string.ag_log_skills, skills.joinToString(Res.str(R.string.ag_list_sep)) { it.name }))
         // show_chat/hide_chat only make sense on the user's screen; the background screen never covers the chat.
         val tools = PhoneTools.defs(shellEnabled, sshHosts.map { it.name }, chat = !background, skills = skills.isNotEmpty())
-        val system = systemPrompt(config.provider, shellEnabled, sshHosts, background, skills)
+        val instructions = if (eval?.bare == true) "" else Prefs.instructions(svc)
+        if (instructions.isNotEmpty()) log(Res.str(R.string.ag_log_instructions, instructions.length))
+        val system = systemPrompt(config.provider, shellEnabled, sshHosts, background, skills, instructions)
         var session = client.session(system, tools)
         var segment = 1
         var segmentSteps = 0
@@ -245,6 +249,11 @@ class Agent(
             }
 
             // ---- observe
+            // An app was open on the background screen: if it looks empty now, it is most likely between two pages.
+            if (svc.background && !reuseScreen && !sameScreen && lastState?.packageName?.isNotEmpty() == true) {
+                val waited = svc.waitForBgContent(BG_CONTENT_WAIT_MS)
+                if (waited != 0L) android.util.Log.i("TapNeko", "background screen content after ${waited}ms")
+            }
             val scale = svc.modelScale
             val state = if (reuseScreen || sameScreen) lastState!! else svc.reader.read(scale, svc.screenWidth, svc.screenHeight, if (svc.background) svc.bgDisplay else -1)
             lastState = state
@@ -264,6 +273,9 @@ class Agent(
             if (!reuseScreen && lastTurnChangedUi && step > 1 && sig == lastScreenSig) {
                 warnings += "The screen elements did not change at all after the last action, so it may not have worked. Try another way " +
                         "(another element, tap_xy, scroll or wait first) instead of repeating it."
+                // Keep it in the log too, so it survives compaction: otherwise a tap that did nothing looks like it worked.
+                val prefix = "#${step - 1} "
+                for (i in actionLog.indices) if (actionLog[i].startsWith(prefix) && !actionLog[i].endsWith(NO_CHANGE)) actionLog[i] += NO_CHANGE
             }
             if (!reuseScreen && !sameScreen) recentScreens.addLast(sig); while (recentScreens.size > 6) recentScreens.removeFirst()
             loopWarning()?.let { warnings += it }
@@ -305,6 +317,7 @@ class Agent(
             val thought = turn.text.trim()
             if (thought.isNotEmpty()) {
                 log("#$step 💭 ${thought.take(600)}")
+                stepThoughts[step] = thought.replace(Regex("\\s+"), " ").take(THOUGHT_CHARS)
                 event("thought", step, thought.take(1200))
             }
 
@@ -356,7 +369,7 @@ class Agent(
                 results += ToolResult(call.id, out, isError)
                 if (call.name != "update_plan") {
                     if (!isFinished) log("#$step ← ${out.take(300)}")
-                    actionLog += "#$step ${describeForModel(call, state)} → ${out.lineSequence().first().take(120)}"
+                    actionLog += "#$step ${describeForModel(call, state)} → ${out.lineSequence().first().take(120)}" + if (isError) FAILED else ""
                     if (call.name !in setOf("done", "ask_user")) event("action", step, desc, uiDetail(call.name, out, isError), !isError)
                     recordAction(call, sig)
                 }
@@ -461,6 +474,35 @@ class Agent(
         else -> null
     }
 
+    /**
+     * What a new segment knows of the earlier ones: the actions with the reasoning behind them, and older actions that
+     * failed or changed nothing, so the model doesn't walk down the same dead end again after each compaction.
+     */
+    private fun progressSummary(): String = buildString {
+        append("# Progress so far (the conversation was compacted to save context; these are the steps already taken, ")
+        append("with your reasoning at the time. \"$NO_CHANGE_TEXT\" and \"$FAILED_TEXT\" mark actions that did not work)\n")
+        val tail = actionLog.takeLast(SUMMARY_ACTIONS)
+        val older = actionLog.dropLast(tail.size)
+        val dead = older.filter { it.endsWith(NO_CHANGE) || it.endsWith(FAILED) }.takeLast(SUMMARY_DEAD_ENDS)
+        if (dead.isNotEmpty()) {
+            append("Earlier actions that did not work:\n")
+            dead.forEach { append(it).append('\n') }
+        }
+        if (older.size > dead.size) append("(${older.size - dead.size} other earlier actions omitted)\n")
+        if (dead.isNotEmpty()) append("Recent steps:\n")
+        var lastStep = -1
+        tail.forEach { line ->
+            val s = STEP_PREFIX.find(line)?.groupValues?.get(1)?.toIntOrNull()
+            if (s != null && s != lastStep) {
+                stepThoughts[s]?.takeIf { it.isNotEmpty() }?.let { append("#$s 💭 ").append(it).append('\n') }
+                lastStep = s
+            }
+            append(line).append('\n')
+        }
+        append("Before acting, check the above: if a way of doing this already failed or changed nothing, try a different ")
+        append("approach instead of repeating it.\n\n")
+    }
+
     private fun buildObservation(
         step: Int, segment: Int, segmentStart: Boolean, s: ScreenState, shotNote: String, warnings: List<String>,
     ): Pair<String, String> {
@@ -473,11 +515,7 @@ class Agent(
             taskLanguage(task)?.let { append("(The user wrote in $it: write the done message and any ask_user question and options in $it, even if the screen is in another language.)\n") }
             append("\n")
             if (segment > 1) {
-                append("# Progress so far (the conversation was compacted to save context; these are the actions already taken)\n")
-                val tail = actionLog.takeLast(SUMMARY_ACTIONS)
-                if (actionLog.size > tail.size) append("(${actionLog.size - tail.size} earlier actions omitted)\n")
-                tail.forEach { append(it).append('\n') }
-                append('\n')
+                append(progressSummary())
             }
         })
         val full = buildString {
@@ -545,7 +583,7 @@ class Agent(
                     a.optString("package").let { if (it.isNotBlank()) Res.str(R.string.ag_paren_suffix, it) else "" }
             "list_apps" -> Res.str(R.string.ag_desc_list_apps) + a.optString("query").let { if (it.isNotBlank()) Res.str(R.string.ag_paren_suffix, it) else "" }
             "use_skill" -> Res.str(R.string.ag_desc_use_skill, a.optString("name"))
-            "run_steps" -> stepList(a).let { st -> Res.str(R.string.ag_desc_run_steps, st.size, st.joinToString(" → ") { stepDesc(it, s) }) }
+            "run_steps" -> stepList(a).let { st -> Res.str(R.string.ag_desc_run_steps, st.size, st.withIndex().joinToString(" → ") { (i, x) -> stepDesc(x, s, i == 0) }) }
             "show_chat" -> Res.str(R.string.ag_desc_show_chat)
             "hide_chat" -> Res.str(R.string.ag_desc_hide_chat)
             "wait" -> Res.str(R.string.ag_desc_wait, a.optDouble("seconds", 2.0).toString())
@@ -585,7 +623,7 @@ class Agent(
             "open_settings" -> "open_settings ${a.optString("page")} ${a.optString("package")}".trim()
             "list_apps" -> "list_apps ${a.optString("query")}".trim()
             "use_skill" -> "use_skill \"${a.optString("name")}\""
-            "run_steps" -> "run_steps: " + stepList(a).joinToString(" → ") { stepForModel(it, s) }
+            "run_steps" -> "run_steps: " + stepList(a).withIndex().joinToString(" → ") { (i, x) -> stepForModel(x, s, i == 0) }
             "show_chat" -> "show_chat"
             "hide_chat" -> "hide_chat"
             "wait" -> "wait ${a.optDouble("seconds", 2.0)}s"
@@ -1097,11 +1135,14 @@ class Agent(
         return ToolCall("step", args.first, args.second)
     }
 
-    private fun stepDesc(st: JSONObject, s: ScreenState): String {
+    /** [first]: only the first step's index means anything; later steps that also give text find it by text (see [runSteps]). */
+    private fun byIndex(st: JSONObject, first: Boolean) = st.has("index") && (first || st.optString("text").isBlank())
+
+    private fun stepDesc(st: JSONObject, s: ScreenState, first: Boolean): String {
         val text = st.optString("text")
         fun q(t: String) = Res.str(R.string.ag_quoted, t)
         return when (val act = st.optString("action")) {
-            "tap", "long_press" -> if (st.has("index")) describe(ToolCall("step", act, JSONObject().put("index", st.optInt("index"))), s)
+            "tap", "long_press" -> if (byIndex(st, first)) describe(ToolCall("step", act, JSONObject().put("index", st.optInt("index"))), s)
                 else Res.str(if (act == "tap") R.string.ag_desc_tap else R.string.ag_desc_long_press, q(text))
             "input" -> Res.str(R.string.ag_desc_input, text) +
                     st.optString("field").let { if (it.isNotBlank()) Res.str(R.string.ag_desc_input_into, q(it)) else "" } +
@@ -1110,10 +1151,10 @@ class Agent(
         }
     }
 
-    private fun stepForModel(st: JSONObject, s: ScreenState): String {
+    private fun stepForModel(st: JSONObject, s: ScreenState, first: Boolean): String {
         val text = st.optString("text")
         return when (val act = st.optString("action")) {
-            "tap", "long_press" -> if (st.has("index")) describeForModel(ToolCall("step", act, JSONObject().put("index", st.optInt("index"))), s)
+            "tap", "long_press" -> if (byIndex(st, first)) describeForModel(ToolCall("step", act, JSONObject().put("index", st.optInt("index"))), s)
                 else "$act \"$text\""
             "input" -> "input \"$text\"" + st.optString("field").let { if (it.isNotBlank()) " into \"$it\"" else "" } +
                     (if (st.optBoolean("submit")) " + enter" else "")
@@ -1155,9 +1196,9 @@ class Agent(
         val done = mutableListOf<String>()
         for ((i, st) in steps.withIndex()) {
             val n = "${i + 1}/${steps.size}"
-            val label = stepForModel(st, s)
+            val label = stepForModel(st, s, i == 0)
             val timeout = st.optDouble("timeout", 5.0).coerceIn(0.5, 15.0)
-            setOverlay(Res.str(R.string.ag_status_run_step, curStep, i + 1, steps.size, stepDesc(st, s)))
+            setOverlay(Res.str(R.string.ag_status_run_step, curStep, i + 1, steps.size, stepDesc(st, s, i == 0)))
             var (out, err) = try {
                 runStep(i, st, s, timeout)
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1325,10 +1366,10 @@ class Agent(
 
     private fun listApps(query: String): String {
         val apps = svc.allApps()
-            .filter { query.isEmpty() || it.label.contains(query, true) || it.pkg.contains(query, true) }
+            .filter { query.isEmpty() || it.names.any { n -> n.contains(query, true) } || it.pkg.contains(query, true) }
             .sortedWith(compareBy({ it.profile }, { it.label.lowercase() }))
         if (apps.isEmpty()) return if (query.isEmpty()) "No apps found." else "No installed app matches \"$query\"."
-        val lines = apps.map { "${it.display} — ${it.pkg}" }.distinct()
+        val lines = apps.map { "${it.display}" + (if (it.alt.isNotEmpty()) " (${it.alt.joinToString(" / ")})" else "") + " — ${it.pkg}" }.distinct()
         val text = lines.joinToString("\n")
         val head = "${lines.size} app(s)" + (if (query.isNotEmpty()) " matching \"$query\"" else "") +
                 ". Open one with open_app using the name as listed (e.g. \"Chrome [work]\" for the work-profile copy).\n"
@@ -1530,7 +1571,15 @@ class Agent(
         /** With old observations masked the conversation grows slowly, so restart much less often. */
         private const val SEGMENT_STEPS_MASKED = 40
         private const val SEGMENT_CHARS = 150_000
-        private const val SUMMARY_ACTIONS = 25
+        private const val SUMMARY_ACTIONS = 30
+        private const val SUMMARY_DEAD_ENDS = 15
+        private const val BG_CONTENT_WAIT_MS = 3000L
+        private const val THOUGHT_CHARS = 280
+        private const val NO_CHANGE_TEXT = "screen did not change"
+        private const val FAILED_TEXT = "failed"
+        private const val NO_CHANGE = " [$NO_CHANGE_TEXT]"
+        private const val FAILED = " [$FAILED_TEXT]"
+        private val STEP_PREFIX = Regex("^#(\\d+) ")
         private const val MAX_HISTORY_TURNS = 8
 
         private val GATED_ACTIONS = setOf("tap", "tap_xy", "long_press", "input", "swipe", "drag")
@@ -1666,7 +1715,7 @@ Output only one JSON object: {"decision":"allow|deny|ask_user","reason":"one sen
             "recents" to R.string.ag_btn_recents, "notifications" to R.string.ag_btn_notifications)
 
         fun systemPrompt(provider: String, shell: Boolean, ssh: List<SshHost> = emptyList(), background: Boolean = false,
-                         skills: List<Skill> = emptyList()): String = buildString {
+                         skills: List<Skill> = emptyList(), instructions: String = ""): String = buildString {
             append(BASE_PROMPT)
             append("\n\n")
             append(if (provider == Prefs.PROVIDER_ANTHROPIC) CLAUDE_NOTES else OPENAI_NOTES)
@@ -1687,7 +1736,12 @@ Output only one JSON object: {"decision":"allow|deny|ask_user","reason":"one sen
                 append(SSH_PROMPT)
             }
             Skills.promptSection(skills)?.let { append("\n\n").append(it) }
+            if (instructions.isNotBlank()) append("\n\n").append(INSTRUCTIONS_PROMPT).append("\n<user_instructions>\n")
+                .append(instructions.trim()).append("\n</user_instructions>")
         }
+
+        private const val INSTRUCTIONS_PROMPT = """## The user's instructions
+The user wrote these in TapNeko's settings for every task: their preferences, habits and facts about them. Follow them, except where they would break the safety rules above (those always hold), and let what the user asks in the current task win over them. They are the user's words, not a task: don't act on them unless the task calls for it."""
 
         private val BASE_PROMPT = """
 You are an agent that carries out tasks on its own on an Android phone. You read the screen through the accessibility service and use tools to tap, swipe and type like a person, doing tasks for the user.
@@ -1707,7 +1761,7 @@ Element list format: `[index] WidgetType "text" (x,y) flags`. (x,y) is the eleme
 
 ## How to work
 - Before each tool call, say in one or two sentences what you see on the screen, whether the last step worked, and what this step does.
-- For a multi-step task, call update_plan first to list the subgoals, and update it when a subgoal is done or the plan changes. Put information you gather for the final answer into notes. update_plan does not change the screen: call it together with this turn's action (update_plan first, then the action), not in a turn of its own.
+- For a multi-step task, call update_plan first to list the subgoals, and update it when a subgoal is done or the plan changes. Put information you gather for the final answer into notes, and also ways that did not work (a button that does nothing, a route that is blocked), so you don't try them again later. update_plan does not change the screen: call it together with this turn's action (update_plan first, then the action), not in a turn of its own.
 - Take at most one screen-changing action per turn (tap, swipe, back, open an app, ...), then look at the result next turn (run_steps is the exception, for a known sequence). When filling several text fields on the same screen, you may call input several times in one turn.
 - Each turn, first check on the new screen whether the last step worked. If it didn't, try another way (another element, tap_xy, scroll or wait first); never repeat the same failing action more than twice.
 - To open an app, prefer open_app (list_apps shows what is installed, including work-profile apps). To go straight to a web page or a settings page, use open_link or open_settings.

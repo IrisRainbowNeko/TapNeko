@@ -93,6 +93,17 @@ object Prefs {
             .apply()
     }
 
+    /** Longest custom instructions: they go into every request's system prompt. */
+    const val MAX_INSTRUCTIONS = 4000
+
+    /** The user's custom instructions, added to the system prompt of every task. */
+    fun instructions(ctx: Context): String =
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).getString("instructions", "")!!.trim()
+
+    fun saveInstructions(ctx: Context, s: String) {
+        ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit().putString("instructions", s.take(MAX_INSTRUCTIONS)).apply()
+    }
+
     fun lastTask(ctx: Context): String =
         ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE).getString("lastTask", "")!!
 

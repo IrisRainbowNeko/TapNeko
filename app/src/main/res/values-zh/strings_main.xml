@@ -107,6 +107,9 @@
     <string name="m_background_mode">后台运行（虚拟屏幕）</string>
     <string name="m_background_unsupported">需要 Android 14 或更高版本</string>
     <string name="m_background_needs_shizuku">需要 Shizuku。智能体在看不见的虚拟屏幕上操作，你可以继续用手机</string>
+    <string name="m_instructions">自定义指令</string>
+    <string name="m_instructions_desc">每次任务智能体都会读：你的偏好、习惯和关于你的信息。安全规则仍然优先</string>
+    <string name="m_instructions_hint">比如：点外卖用美团，送到公司地址。付款前一律先问我。</string>
     <string name="m_bank_tile">银行模式开关</string>
     <string name="m_bank_tile_desc">有的银行 App 检测到开发者选项、USB 调试，或者非应用商店安装的应用（包括 TapNeko）开着无障碍，就不让用。这会在下拉快捷设置里加一个开关：点一下临时关掉这些，再点一下恢复原样</string>
     <string name="m_bank_tile_add">添加</string>

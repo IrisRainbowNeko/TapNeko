@@ -107,6 +107,9 @@
     <string name="m_background_mode">Background mode (virtual screen)</string>
     <string name="m_background_unsupported">Requires Android 14 or later</string>
     <string name="m_background_needs_shizuku">Requires Shizuku. The agent works on an invisible virtual screen while you keep using your phone</string>
+    <string name="m_instructions">Custom instructions</string>
+    <string name="m_instructions_desc">The agent reads these in every task: your preferences, habits and facts about you. Safety rules still apply</string>
+    <string name="m_instructions_hint">e.g. Order food on Meituan, to my office address. Always ask me before paying.</string>
     <string name="m_bank_tile">Bank mode switch</string>
     <string name="m_bank_tile_desc">Some banking apps refuse to run while developer options or USB debugging are on, or while apps not from an app store (TapNeko too) have accessibility on. This adds a switch to the Quick Settings panel: tap it to turn those off for a while, tap again to put everything back as it was</string>
     <string name="m_bank_tile_add">Add</string>

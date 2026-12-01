@@ -261,6 +261,22 @@ class AgentService : AccessibilityService() {
     }
 
     /**
+     * While an app on the background screen switches pages, the screen has no app window with content for a moment
+     * (a second or more, longer than [waitForIdle] waits). Waits until it has one again, at most [maxMs]; returns how
+     * long that took, or -1 when it stayed empty.
+     */
+    suspend fun waitForBgContent(maxMs: Long): Long {
+        val start = SystemClock.uptimeMillis()
+        while (true) {
+            val ws = runCatching { windowsOnAllDisplays.get(bgDisplay) }.getOrNull().orEmpty()
+            if (ws.any { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null })
+                return SystemClock.uptimeMillis() - start
+            if (SystemClock.uptimeMillis() - start >= maxMs) return -1
+            delay(100)
+        }
+    }
+
+    /**
      * Waits until the screen the task drives reports something after [since] (uptime ms), at most [maxMs]. With
      * [window], only a new window or screen counts (an app or page opening). False when nothing came.
      */
@@ -496,9 +512,35 @@ class AgentService : AccessibilityService() {
 
     /** A launcher app. [profile] is "" for the user's own apps, otherwise "work", "clone" or "private". */
     data class AppEntry(val label: String, val pkg: String, val component: android.content.ComponentName,
-                        val user: android.os.UserHandle, val profile: String) {
+                        val user: android.os.UserHandle, val profile: String, val alt: List<String> = emptyList()) {
         /** How the model sees it: "Chrome" or "Chrome [work]". */
         val display get() = if (profile.isEmpty()) label else "$label [$profile]"
+        /** The label and its English and Chinese names, so "美团" finds Meituan on a phone set to English (and back). */
+        val names get() = listOf(label) + alt
+    }
+
+    /** Component -> the app's name in English and Simplified Chinese where it differs from [AppEntry.label]. */
+    private val altLabels = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+
+    private fun altLabels(info: android.content.pm.LauncherActivityInfo): List<String> {
+        val cn = info.componentName
+        val key = cn.flattenToShortString() + "|" + resources.configuration.locales[0].toLanguageTag()
+        altLabels[key]?.let { return it }
+        val label = info.label.toString().trim()
+        val names = runCatching {
+            val ai = if (android.os.Build.VERSION.SDK_INT >= 31) info.activityInfo else packageManager.getActivityInfo(cn, 0)
+            val res = ai.labelRes.takeIf { it != 0 } ?: info.applicationInfo.labelRes
+            if (res == 0) emptyList() else {
+                val pkgCtx = createPackageContext(cn.packageName, 0)
+                listOf(java.util.Locale.ENGLISH, java.util.Locale.SIMPLIFIED_CHINESE).mapNotNull { loc ->
+                    val cfg = android.content.res.Configuration(resources.configuration).apply { setLocale(loc) }
+                    runCatching { pkgCtx.createConfigurationContext(cfg).getString(res).trim() }.getOrNull()
+                }
+            }
+        }.getOrDefault(emptyList())
+            .filter { it.isNotEmpty() && !it.equals(label, true) }.distinctBy { it.lowercase() }
+        altLabels[key] = names
+        return names
     }
 
     /** Launcher apps of every profile we can see (the work profile included), our own app excluded. */
@@ -509,7 +551,7 @@ class AgentService : AccessibilityService() {
         return profiles.flatMap { user ->
             val kind = if (user == me) "" else profileKind(la, user)
             runCatching { la.getActivityList(null, user) }.getOrNull().orEmpty().map {
-                AppEntry(it.label.toString(), it.componentName.packageName, it.componentName, user, kind)
+                AppEntry(it.label.toString(), it.componentName.packageName, it.componentName, user, kind, altLabels(it))
             }
         }.filter { !(it.pkg == packageName && it.profile.isEmpty()) }
     }
@@ -535,8 +577,12 @@ class AgentService : AccessibilityService() {
         val apps = allApps().filter { wanted == null || it.profile == wanted }.sortedBy { it.profile.isNotEmpty() }
         val match = apps.firstOrNull { it.label.lowercase() == q }
             ?: apps.firstOrNull { it.pkg.lowercase() == q }
+            ?: apps.firstOrNull { it.alt.any { n -> n.lowercase() == q } }
             ?: apps.filter { it.label.lowercase().contains(q) }.minByOrNull { it.label.length }
+            ?: apps.mapNotNull { a -> a.alt.filter { it.lowercase().contains(q) }.minOfOrNull { it.length }?.let { a to it } }
+                .minByOrNull { it.second }?.first
             ?: apps.firstOrNull { q.contains(it.label.lowercase()) && it.label.length >= 2 }
+            ?: apps.firstOrNull { it.alt.any { n -> n.length >= 2 && q.contains(n.lowercase()) } }
             ?: apps.firstOrNull { it.pkg.lowercase().contains(q) }
         if (match == null) {
             val hint = apps.map { it.display }

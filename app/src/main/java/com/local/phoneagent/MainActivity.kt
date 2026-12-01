@@ -1329,6 +1329,8 @@ private fun SettingsScreen(shizuku: ShizukuShell.State, cfg: AgentConfig, setCfg
 
         ModelSection(cfg, setCfg)
 
+        InstructionsSection()
+
         Section(stringResource(R.string.m_approval_mode), stringResource(R.string.m_approval_mode_desc)) {
             MODES.forEach { m ->
                 ModeOption(m, selected = cfg.approvalMode == m.id) {
@@ -1412,6 +1414,17 @@ internal fun Section(title: String, subtitle: String?, content: @Composable Colu
             Spacer(Modifier.height(14.dp))
             content()
         }
+    }
+}
+
+@Composable
+private fun InstructionsSection() {
+    val ctx = LocalContext.current
+    var text by remember { mutableStateOf(Prefs.instructions(ctx)) }
+    Section(stringResource(R.string.m_instructions), stringResource(R.string.m_instructions_desc)) {
+        OutlinedTextField(text, { text = it.take(Prefs.MAX_INSTRUCTIONS); Prefs.saveInstructions(ctx, text) }, Modifier.fillMaxWidth(),
+            placeholder = { Text(stringResource(R.string.m_instructions_hint)) }, minLines = 4, maxLines = 12,
+            supportingText = { Text("${text.length} / ${Prefs.MAX_INSTRUCTIONS}") })
     }
 }
 

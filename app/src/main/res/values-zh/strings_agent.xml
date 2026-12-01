@@ -18,6 +18,7 @@
     <string name="ag_event_images_not_sent_hint">换成支持图片的模型（如 deepseek-flash）再试</string>
     <string name="ag_log_chat_round">💬 第 %1$d 轮对话</string>
     <string name="ag_log_skills">技能：%1$s</string>
+    <string name="ag_log_instructions">自定义指令：%1$d 字</string>
     <string name="ag_log_compacted">🗜 上下文已压缩，开始第 %1$d 段对话</string>
     <string name="ag_event_compacted">上下文已压缩，开始第 %1$d 段</string>
     <string name="ag_status_observing">第 %1$d 步：观察屏幕…</string>

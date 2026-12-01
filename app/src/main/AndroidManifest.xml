@@ -86,6 +86,7 @@
                 <action android:name="com.local.phoneagent.EVAL_CLEAN" />
                 <action android:name="com.local.phoneagent.EVAL_STATUS" />
                 <action android:name="com.local.phoneagent.EVAL_SCREEN" />
+                <action android:name="com.local.phoneagent.EVAL_EXPORT" />
             </intent-filter>
         </receiver>
 

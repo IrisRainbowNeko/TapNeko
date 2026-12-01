@@ -36,6 +36,8 @@ object Eval {
     const val CLEAN = "com.local.phoneagent.EVAL_CLEAN"
     const val STATUS = "com.local.phoneagent.EVAL_STATUS"
     const val SCREEN = "com.local.phoneagent.EVAL_SCREEN"
+    /** Copies the user's chats whose title contains match_b64 to the result dir as chat-<id>.json, to look into a run. */
+    const val EXPORT = "com.local.phoneagent.EVAL_EXPORT"
 
     /** What an eval run needs that a chat run doesn't: canned replies, a fixed approval answer, records. */
     class Run(
@@ -87,6 +89,15 @@ object Eval {
             f.writeText("app: ${st.appLabel} (${st.packageName}) scale=${st.scale} keyboard=${st.keyboardOpen}\n\n" +
                     st.description + "\n\n==== raw accessibility tree ====\n" + svc.reader.rawDump(display))
             "written ${f.path}"
+        }
+        EXPORT -> {
+            val match = intent.getStringExtra("match_b64")?.let { b64(it) }?.trim()
+            if (match.isNullOrEmpty()) "error: missing match_b64"
+            else {
+                val hits = ChatStore.list(ctx).filter { it.title.contains(match, ignoreCase = true) }
+                hits.forEach { c -> File(File(ctx.filesDir, "conversations"), "${c.id}.json").copyTo(File(resultDir(ctx), "chat-${c.id}.json"), true) }
+                "exported ${hits.size}: " + hits.joinToString(", ") { it.id }
+            }
         }
         else -> "error: unknown action ${intent.action}"
     }
