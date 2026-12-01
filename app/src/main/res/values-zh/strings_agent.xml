@@ -120,6 +120,8 @@
     <string name="ag_bg_create_failed">无法创建虚拟屏幕：%1$s</string>
     <string name="ag_stop_moved_front">用户把后台屏幕移到了前台</string>
     <string name="ag_toast_bg_empty">后台屏幕上没有应用</string>
+    <string name="ag_toast_bg_move_failed">没能把应用移到前台，它还留在后台屏幕上</string>
+    <string name="ag_log_moved_front_waiting">用户把后台屏幕移到了前台，回复后任务在用户的屏幕上继续</string>
     <string name="ag_stop_bg_closed">用户关闭了后台屏幕</string>
     <string name="ag_shizuku_not_ready">Shizuku 未就绪</string>
     <string name="ag_shizuku_connect_failed">无法连接 Shizuku 服务</string>

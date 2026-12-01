@@ -547,7 +547,7 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
                 row.removeAllViews()
                 if (running) row.addView(smallPill(service.getString(R.string.ov_stop), Pill.DANGER, onStop))
                 row.addView(smallPill(service.getString(R.string.ov_to_front), Pill.NEUTRAL, onFront))
-                if (!running) row.addView(smallPill(service.getString(R.string.ov_close), Pill.PRIMARY, onClose))
+                if (!running) row.addView(closePill(onClose))
             }
             if (!running) previewStatus?.text = service.getString(R.string.ov_bg_idle_hint)
             previewShort = if (running) service.getString(R.string.ov_bg_running) else service.getString(R.string.ov_bg_idle)
@@ -578,10 +578,35 @@ class Overlay(private val service: AccessibilityService, private val onStop: () 
         }
     }
 
+    /**
+     * Closing the background screen also closes the apps on it (and whatever the user was in the middle of
+     * there), and it sits right next to "To front": it takes a second tap within a few seconds.
+     */
+    private fun closePill(onClose: () -> Unit): TextView {
+        var armed = false
+        lateinit var p: TextView
+        val disarm = Runnable {
+            armed = false
+            p.text = service.getString(R.string.ov_close)
+            previewStatus?.text = service.getString(R.string.ov_bg_idle_hint)
+        }
+        p = smallPill(service.getString(R.string.ov_close), Pill.PRIMARY) {
+            handler.removeCallbacks(disarm)
+            if (armed) { armed = false; onClose(); return@smallPill }
+            armed = true
+            p.text = service.getString(R.string.ov_close_confirm)
+            previewStatus?.text = service.getString(R.string.ov_close_hint)
+            handler.postDelayed(disarm, 4000)
+        }
+        return p
+    }
+
     private fun smallPill(label: String, style: Pill, action: () -> Unit) = pill(label, style, action).apply {
         textSize = 12f
-        setPadding(dp(9), dp(5), dp(9), dp(5))
-        (layoutParams as LinearLayout.LayoutParams).marginStart = dp(4)
+        maxLines = 1
+        // The preview is narrow: two English labels must still fit on one line.
+        setPadding(dp(6), dp(5), dp(6), dp(5))
+        (layoutParams as LinearLayout.LayoutParams).marginStart = dp(3)
     }
 
     /** Drag in both directions; [lp] uses gravity END, so x grows to the left. */

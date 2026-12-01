@@ -65,6 +65,8 @@ class Agent(
     @Volatile var resultMessage: String? = null; private set
     /** Set when the task ended because the user pressed Stop (no result card then). */
     @Volatile var stoppedByUser = false
+    /** Set when the user moved the background screen to their own screen while this task waited for a reply. */
+    @Volatile var movedToFront = false
     /** How the run ended: done, text_only, max_steps, model_error, no_tool, config (empty: stopped or crashed). */
     @Volatile var endReason = ""; private set
 
@@ -1514,6 +1516,11 @@ class Agent(
         log(Res.str(R.string.ag_log_user_replied, answer))
         event("reply", curStep, answer)
         delay(1000) // reply screen goes to background
+        if (movedToFront) {
+            movedToFront = false
+            return "User replied: $answer\n(While you waited, the user moved the background screen's apps to their own screen. " +
+                    "From now on you work on the user's screen. If the TapNeko chat is in front, call open_app to get back to the app.)"
+        }
         return "User replied: $answer"
     }
 
@@ -1663,7 +1670,7 @@ Output only one JSON object: {"decision":"allow|deny|ask_user","reason":"one sen
             append(BASE_PROMPT)
             append("\n\n")
             append(if (provider == Prefs.PROVIDER_ANTHROPIC) CLAUDE_NOTES else OPENAI_NOTES)
-            append("\n\n").append(if (background) BACKGROUND_PROMPT else CHAT_PROMPT)
+            append("\n\n").append(if (background) BACKGROUND_PROMPT.replace("{front}", Res.str(R.string.ov_to_front)) else CHAT_PROMPT)
             if (shell) append("\n\n").append(SHELL_PROMPT)
             if (ssh.isNotEmpty()) {
                 append("\n\n## SSH\nYou can run commands on the user's computers with the ssh tool. Available hosts")
@@ -1744,7 +1751,7 @@ You work on a separate virtual screen that the user doesn't see, while they keep
 - There is no home screen, status bar or notification shade, and it starts empty: open apps with open_app (also to switch apps). system_button only supports back.
 - The soft keyboard never appears; type with input as usual.
 - An app can be on only one screen at a time. If an app you were using disappears (the screen is empty or shows something else), the user probably opened it on their screen: call open_app to bring it back.
-- When the user must do something themselves (log in, verify, pay), ask with ask_user; they can move the background screen to their own screen from the floating preview.
+- When the user must do something themselves (log in, pass a verification or captcha, pay), don't finish the task for it: ask with ask_user, telling them to tap “{front}” on the floating preview, which moves the app to their screen, then do it and reply. The task goes on after their reply, on their screen.
 """.trimIndent()
 
         private val SSH_PROMPT = """

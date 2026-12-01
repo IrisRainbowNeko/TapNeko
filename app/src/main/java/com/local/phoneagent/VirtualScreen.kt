@@ -125,15 +125,21 @@ object VirtualScreen {
         return Regex("RootTask id=(\\d+)[^\\n]*displayId=$displayId\\b").findAll(out).map { it.groupValues[1].toInt() }.toList()
     }
 
+    enum class Moved { EMPTY, MOVED, FAILED }
+
     /** Moves what is on the background screen to the user's screen (to take over or look at it). */
-    suspend fun bringToFront(ctx: Context): Boolean {
-        if (!active) return false
+    suspend fun bringToFront(ctx: Context): Moved {
+        if (!active) return Moved.EMPTY
         val ids = tasks(ctx)
-        if (ids.isEmpty()) return false
+        if (ids.isEmpty()) return Moved.EMPTY
         unmuteAll(ctx)
         // Move the top task last so it ends up in front.
-        ids.reversed().forEach { ShizukuShell.exec(ctx, "am display move-stack $it 0") }
-        return true
+        ids.reversed().forEach {
+            val out = ShizukuShell.exec(ctx, "am display move-stack $it 0")
+            if (!out.startsWith("exit=0")) android.util.Log.w("TapNeko", "move-stack $it: $out")
+        }
+        // Whatever is still here would be closed with the display, so the caller must keep the display then.
+        return if (tasks(ctx).isEmpty()) Moved.MOVED else Moved.FAILED
     }
 
     /** True when [pkg] has a visible window on the user's screen right now. */

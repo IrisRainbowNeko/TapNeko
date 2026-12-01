@@ -11,6 +11,8 @@
     <string name="ov_copied">已复制</string>
     <string name="ov_details">详情</string>
     <string name="ov_close">关闭</string>
+    <string name="ov_close_confirm">确认</string>
+    <string name="ov_close_hint">会一起关掉里面的应用，再点一次确认</string>
     <string name="ov_confirm_title">需要你确认</string>
     <string name="ov_allow">允许</string>
     <string name="ov_deny">拒绝</string>

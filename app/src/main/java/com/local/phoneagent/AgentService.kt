@@ -182,12 +182,29 @@ class AgentService : AccessibilityService() {
         )
     }
 
-    /** Puts what the background screen shows on the user's screen and closes the background screen. */
+    /**
+     * Puts what the background screen shows on the user's screen and closes the background screen. A task that
+     * waits for the user's reply goes on, on the user's screen: they were asked to do something there (log in,
+     * pass a check) and reply afterwards. A task that is working is stopped: the user takes over.
+     */
     suspend fun moveToFront() {
-        if (isRunning && background) stopTask(getString(R.string.ag_stop_moved_front))
+        val a = agent
+        val handOver = isRunning && background && a?.status == Agent.Status.WAITING_USER
+        if (isRunning && background && !handOver) stopTask(getString(R.string.ag_stop_moved_front))
         val moved = VirtualScreen.bringToFront(this)
+        if (moved == VirtualScreen.Moved.FAILED) {
+            // Closing the display now would close the apps (and e.g. a half-done verification) for good.
+            onMain { android.widget.Toast.makeText(this, getString(R.string.ag_toast_bg_move_failed), android.widget.Toast.LENGTH_LONG).show() }
+            return
+        }
+        if (handOver && a != null && isRunning) {
+            bgDisplay = -1
+            a.movedToFront = true
+            a.log(getString(R.string.ag_log_moved_front_waiting))
+            onMain { overlay.setBackground(false) }
+        }
         closeBackground()
-        if (!moved) onMain { android.widget.Toast.makeText(this, getString(R.string.ag_toast_bg_empty), android.widget.Toast.LENGTH_SHORT).show() }
+        if (moved == VirtualScreen.Moved.EMPTY) onMain { android.widget.Toast.makeText(this, getString(R.string.ag_toast_bg_empty), android.widget.Toast.LENGTH_SHORT).show() }
     }
 
     suspend fun closeBackground() {

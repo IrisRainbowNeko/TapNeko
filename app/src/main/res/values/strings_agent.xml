@@ -120,6 +120,8 @@
     <string name="ag_bg_create_failed">Can\'t create the background screen: %1$s</string>
     <string name="ag_stop_moved_front">User moved the background screen to the front</string>
     <string name="ag_toast_bg_empty">No app on the background screen</string>
+    <string name="ag_toast_bg_move_failed">Couldn’t move the app to your screen; it stays on the background screen</string>
+    <string name="ag_log_moved_front_waiting">The user moved the background screen to the front; after their reply the task goes on on their screen</string>
     <string name="ag_stop_bg_closed">User closed the background screen</string>
     <string name="ag_shizuku_not_ready">Shizuku isn\'t ready</string>
     <string name="ag_shizuku_connect_failed">Can\'t connect to the Shizuku service</string>

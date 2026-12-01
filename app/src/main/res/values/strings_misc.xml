@@ -11,6 +11,8 @@
     <string name="ov_copied">Copied</string>
     <string name="ov_details">Details</string>
     <string name="ov_close">Close</string>
+    <string name="ov_close_confirm">Sure?</string>
+    <string name="ov_close_hint">This also closes the apps on it. Tap again to close.</string>
     <string name="ov_confirm_title">Needs your confirmation</string>
     <string name="ov_allow">Allow</string>
     <string name="ov_deny">Deny</string>
