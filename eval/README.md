@@ -57,6 +57,11 @@ adb shell cat /sdcard/Android/data/com.local.phoneagent/files/eval/screen.txt
 Before it starts, the runner asks the app whether a task is running and refuses to touch the phone if
 the user's own task is. Each task starts from the home screen.
 
+Some phones (vivo's OriginOS) accept `settings put` from adb but keep their own value, so a task could
+neither be set up nor put back. The runner checks this before the run and then skips every task whose
+setup or teardown uses `settings put`; it also reads back each such command, skipping a task whose setup
+didn't take and reporting a teardown that didn't as TEARDOWN FAILED.
+
 ## How it works
 
 The runner sends `am broadcast` to `.EvalReceiver` (`Eval.kt`). The receiver needs

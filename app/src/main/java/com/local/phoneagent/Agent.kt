@@ -970,25 +970,89 @@ class Agent(
     private suspend fun scrollTo(text: String, direction: String, area: Element?, max: Int): Pair<String, Boolean> {
         if (text.isEmpty()) return "text is required" to true
         if (direction !in DIR_CN) return "direction must be up/down/left/right" to true
-        // Without an index, scroll the biggest scrollable area (the main list) rather than the middle of the screen.
-        val target = area ?: lastScrollable()
+        // Without an index, scroll the main list (see scrollTarget) rather than the middle of the screen.
         var st = readNow()
+        val target = scrollTarget(direction, area, st)
+        var atEnd = false
         for (i in 0..max) {
             hits(st, text).takeIf { it.isNotEmpty() }?.let { found ->
                 return ("Found \"$text\"" + (if (i > 0) " after $i scroll(s)" else " (already on screen)") +
                         ". It is on screen now; use the indexes from the next element list. Matching lines:\n" + found.joinToString("\n")) to false
             }
             if (i == max) break
+            if (atEnd) return "Reached the end of the list after $i scroll(s) ($direction); \"$text\" is not on this page. " +
+                    "Try the other direction, another area, or search instead." to true
             setOverlay(Res.str(R.string.ag_status_scroll_find, curStep, text.take(20), i + 1))
-            val before = st.description
+            // Without positions: at the end of a list the overscroll stretch still moves things a little.
+            val before = sansXY(st.description)
+            // A page at a time through accessibility when the list offers it: a whole page per scroll, no swipe and
+            // fling to wait out, and the list drops the action when it can't go further. Otherwise, or when it didn't
+            // move, swipe.
+            val t = android.os.SystemClock.uptimeMillis()
+            if (pageScroll(direction, target)) {
+                svc.waitForEventSince(t, 600)
+                svc.waitForIdle(200, 1500)
+                st = readNow()
+                if (sansXY(st.description) != before) {
+                    atEnd = !canPageScroll(direction, target)
+                    continue
+                }
+            }
             doScroll(direction, target).let { (out, err) -> if (err) return out to true }
             svc.waitForIdle(300, 1500)
             st = readNow()
-            if (st.description == before) return "Reached the end of the list after $i scroll(s) ($direction); \"$text\" is not on this page. " +
+            if (sansXY(st.description) == before) return "Reached the end of the list after $i scroll(s) ($direction); \"$text\" is not on this page. " +
                     "Try the other direction, another area, or search instead." to true
         }
         return "\"$text\" not found after $max scrolls ($direction)." to true
     }
+
+    /** Accessibility actions that scroll [n] in [direction] (which content to reveal), directional ones first. */
+    private fun pageScrollActions(direction: String, n: AccessibilityNodeInfo): List<Int> {
+        val b = Rect().also { n.getBoundsInScreen(it) }
+        val horizontal = n.collectionInfo?.let { it.rowCount == 1 && it.columnCount > 1 } ?: (b.width() > b.height() * 3)
+        return when (direction) {
+            "down" -> listOf(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id) +
+                    (if (horizontal) emptyList() else listOf(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))
+            "up" -> listOf(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id) +
+                    (if (horizontal) emptyList() else listOf(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD))
+            else -> emptyList()
+        }
+    }
+
+    /** The accessibility action that scrolls [n] in [direction] now, or null (it can't, or not that way). */
+    private fun pageScrollAction(direction: String, n: AccessibilityNodeInfo): Int? {
+        val ids = n.actionList.map { it.id }.toSet()
+        return pageScrollActions(direction, n).firstOrNull { it in ids }
+    }
+
+    /** Scrolls [el] a page in [direction] through accessibility; false when it can't (then swipe). */
+    private fun pageScroll(direction: String, el: Element?): Boolean {
+        val n = el?.node ?: return false
+        if (!n.refresh()) return false
+        return pageScrollAction(direction, n)?.let { n.performAction(it) } == true
+    }
+
+    /** Whether [el] can still scroll in [direction] (lists drop the action at their end); true when unknown. */
+    private fun canPageScroll(direction: String, el: Element?): Boolean {
+        val n = el?.node ?: return true
+        if (!n.refresh()) return true
+        return pageScrollAction(direction, n) != null
+    }
+
+    /**
+     * The list scroll_to scrolls: the biggest one in [area] (or on screen) that can scroll that way through
+     * accessibility, else [area] or the biggest. Pages often wrap the real list in an outer scroll view that only
+     * collapses the title (Settings), and that one is bigger.
+     */
+    private fun scrollTarget(direction: String, area: Element?, st: ScreenState): Element? {
+        fun size(e: Element) = e.bounds.width().toLong() * e.bounds.height()
+        val lists = st.elements.values.filter { it.scrollable && (area == null || area.bounds.contains(it.bounds)) }
+        return lists.filter { e -> e.node.refresh() && pageScrollAction(direction, e.node) != null }.maxByOrNull(::size)
+            ?: area ?: lists.maxByOrNull(::size)
+    }
+
+    private fun sansXY(description: String) = description.replace(XY, "")
 
     private fun lastScrollable(): Element? =
         runCatching { readNow().elements.values.filter { it.scrollable }.maxByOrNull { it.bounds.width().toLong() * it.bounds.height() } }.getOrNull()
@@ -1250,8 +1314,10 @@ class Agent(
         }
         // A fresh task, so Settings starts at this page instead of resuming the sub-page it was left on.
         i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        val t = android.os.SystemClock.uptimeMillis()
         svc.startIntent(i)?.let { return "Could not open the $page settings page: $it. Open Settings with open_app and search there instead." to true }
-        delay(1200)
+        // Settings starts quickly: wait for its window rather than a fixed time; the next look waits for the page to settle.
+        if (!svc.waitForEventSince(t, 2500, window = true)) delay(300)
         return "Opened the $page settings page" to false
     }
 
@@ -1494,6 +1560,7 @@ class Agent(
 
         /** The quoted labels in an element-list line. */
         private val QUOTED = Regex("\"([^\"]*)\"")
+        private val XY = Regex("""\(-?\d+,-?\d+\)""")
 
         private val SENSITIVE = Regex(
             "支付|付款|转账|提交订单|确认订单|立即购买|购买|下单|充值|提现|红包|发送|发布|删除|清空|卸载|注销|解绑|" +

@@ -140,6 +140,36 @@ def b64(s: str) -> str:
 
 # ---------------------------------------------------------------- running
 
+SETTINGS_PUT = re.compile(r"^\s*settings\s+put\s+(system|secure|global)\s+(\S+)\s+(\S+)\s*$")
+
+
+def settings_put_ignored(adb: "Adb", cmd: str) -> str | None:
+    """For a plain `settings put NS KEY VALUE`: why the phone didn't keep the value, or None.
+
+    Some phones (vivo's OriginOS) accept the command but keep their own value, so a setup that doesn't take
+    would test nothing and a teardown that doesn't take leaves the change on the phone.
+    """
+    m = SETTINGS_PUT.match(cmd)
+    if not m:
+        return None
+    ns, key, want = m.groups()
+    rc, got = adb.sh(f"settings get {ns} {key}")
+    got = got.strip()
+    try:
+        same = float(got) == float(want)
+    except ValueError:
+        same = got == want
+    return None if same else f"the phone kept {ns} {key}={got} after setting {want}"
+
+
+def settings_writable(adb: "Adb") -> bool:
+    """Whether `settings put` from adb sticks on this phone (vivo's OriginOS accepts it and keeps its own value)."""
+    adb.sh("settings put global tapneko_eval_probe 1")
+    rc, o = adb.sh("settings get global tapneko_eval_probe")
+    adb.sh("settings delete global tapneko_eval_probe")
+    return o.strip() == "1"
+
+
 class Abort(Exception):
     pass
 
@@ -247,6 +277,11 @@ def run_task(adb: Adb, t: dict, rid: str, opts, out_dir: pathlib.Path) -> dict:
         if rc != 0 or not o:
             rec.update(verdict="skip", reasons=["phone lacks what the task needs"])
             return rec
+    if not getattr(opts, "settings_writable", True) and any(
+            SETTINGS_PUT.match(c) for c in t.get("setup", []) + t.get("teardown", [])):
+        # The agent changes it through the UI, and nothing could put it back.
+        rec.update(verdict="skip", reasons=["this phone ignores settings put from adb, so the change couldn't be undone"])
+        return rec
     vars: dict[str, str] = {}
     for name, spec in t.get("save", {}).items():
         cmd, py = (spec, None) if isinstance(spec, str) else (spec["cmd"], spec.get("py"))
@@ -262,6 +297,10 @@ def run_task(adb: Adb, t: dict, rid: str, opts, out_dir: pathlib.Path) -> dict:
             rc, o = adb.sh(fill(c, vars))
             if rc != 0:
                 raise Abort(f"setup failed: {c}: {o}")
+            if why := settings_put_ignored(adb, fill(c, vars)):
+                # Nothing was changed, and the teardown couldn't put back what the agent changes either.
+                rec.update(verdict="skip", reasons=[f"setup didn't take ({why}), so the change couldn't be undone"])
+                return rec
         expected: dict = {}
         if "answer_cmd" in t:
             rc, o = adb.sh(t["answer_cmd"])
@@ -344,6 +383,8 @@ def run_task(adb: Adb, t: dict, rid: str, opts, out_dir: pathlib.Path) -> dict:
             rc, o = adb.sh(fill(c, vars))
             if rc != 0:
                 rec.setdefault("teardown_errors", []).append(f"{c}: {o}")
+            elif rec["verdict"] != "skip" and (why := settings_put_ignored(adb, fill(c, vars))):
+                rec.setdefault("teardown_errors", []).append(f"{c}: {why}")
         adb.sh("input keyevent KEYCODE_HOME")
     if res:
         u = res.get("usage", {})
@@ -372,6 +413,9 @@ def cmd_run(opts):
     if not tasks:
         raise Abort("no tasks selected")
     info = preflight(adb)
+    opts.settings_writable = settings_writable(adb)
+    if not opts.settings_writable:
+        print("This phone ignores `settings put` from adb: tasks that set up or restore settings that way are skipped.")
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     tag = opts.tag or stamp
     out_dir = HERE / "results" / tag

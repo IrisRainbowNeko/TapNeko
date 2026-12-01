@@ -42,6 +42,8 @@ class AgentService : AccessibilityService() {
     private var job: Job? = null
     @Volatile private var lastEventAt = 0L
     @Volatile private var lastBgEventAt = 0L
+    @Volatile private var lastWindowEventAt = 0L
+    @Volatile private var lastBgWindowEventAt = 0L
     /** Display the current task drives: -1 = the user's screen, otherwise the background screen. */
     @Volatile var bgDisplay = -1
         private set
@@ -63,8 +65,15 @@ class AgentService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.packageName?.toString() == packageName) return
         val d = if (android.os.Build.VERSION.SDK_INT >= 33) event.displayId else Display.DEFAULT_DISPLAY
-        if (d > 0 && d == VirtualScreen.displayId) lastBgEventAt = SystemClock.uptimeMillis()
-        else lastEventAt = SystemClock.uptimeMillis()
+        val now = SystemClock.uptimeMillis()
+        val window = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        if (d > 0 && d == VirtualScreen.displayId) {
+            lastBgEventAt = now
+            if (window) lastBgWindowEventAt = now
+        } else {
+            lastEventAt = now
+            if (window) lastWindowEventAt = now
+        }
     }
 
     override fun onInterrupt() {}
@@ -231,6 +240,23 @@ class AgentService : AccessibilityService() {
             val last = if (background) lastBgEventAt else lastEventAt
             if (SystemClock.uptimeMillis() - last >= quietMs) return
             delay(100)
+        }
+    }
+
+    /**
+     * Waits until the screen the task drives reports something after [since] (uptime ms), at most [maxMs]. With
+     * [window], only a new window or screen counts (an app or page opening). False when nothing came.
+     */
+    suspend fun waitForEventSince(since: Long, maxMs: Long, window: Boolean = false): Boolean {
+        val end = SystemClock.uptimeMillis() + maxMs
+        while (true) {
+            val last = when {
+                background -> if (window) lastBgWindowEventAt else lastBgEventAt
+                else -> if (window) lastWindowEventAt else lastEventAt
+            }
+            if (last > since) return true
+            if (SystemClock.uptimeMillis() >= end) return false
+            delay(50)
         }
     }
 
