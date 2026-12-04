@@ -18,4 +18,10 @@ interface IShellService {
     /** Releases the virtual display; apps on it are closed. */
     void releaseDisplay() = 3;
     boolean removeTask(int taskId) = 4;  // like swiping it away in recents
+
+    /**
+     * Hands Shizuku's [binder] to each app in [packages] through its Shizuku provider, as Shizuku's server does when
+     * an app starts. Returns one "package: result" line per app.
+     */
+    String sendShizukuBinder(IBinder binder, in List<String> packages) = 5;
 }

@@ -75,6 +75,31 @@ object ShizukuShell {
         runCatching { service?.releaseDisplay() }
     }
 
+    /**
+     * After Shizuku restarts it hands its binder to an app only when the app comes to the front, so apps already
+     * running in the background (a call recorder, a freeform-window helper) stay without it. Hands it to every running
+     * app that asks for Shizuku, as Shizuku's server would. Returns a line per app, or why it couldn't.
+     */
+    suspend fun relayBinder(ctx: Context): String {
+        if (state() != State.READY) return "Shizuku not ready"
+        val binder = Shizuku.getBinder() ?: return "no binder"
+        val pm = ctx.packageManager
+        @Suppress("DEPRECATION")
+        val wanting = pm.getInstalledPackages(PackageManager.GET_PERMISSIONS).filter { p ->
+            p.packageName != ctx.packageName && p.packageName != "moe.shizuku.privileged.api" &&
+                p.requestedPermissions?.contains("moe.shizuku.manager.permission.API_V23") == true
+        }.map { it.packageName }
+        if (wanting.isEmpty()) return "no apps use Shizuku"
+        // Only running ones: calling a provider would start the others for nothing.
+        val running = exec(ctx, wanting.joinToString("; ") { "pidof $it >/dev/null && echo $it" } + "; true")
+            .lineSequence().drop(1).map { it.trim() }.filter { it in wanting }.toList()
+        if (running.isEmpty()) return "none of ${wanting.size} apps running"
+        val s = bind(ctx) ?: return "cannot connect to the Shizuku service"
+        return withContext(Dispatchers.IO) {
+            runCatching { s.sendShizukuBinder(binder, running) }.getOrElse { "failed: $it" }
+        }
+    }
+
     /** Runs a shell command with adb privileges. Returns the output, or an error message. */
     suspend fun exec(ctx: Context, command: String, timeoutMs: Long = 20_000): String {
         when (state()) {

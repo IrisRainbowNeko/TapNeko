@@ -3,6 +3,8 @@
 # AIDL interface used across that process boundary.
 -keep class com.local.phoneagent.IShellService { *; }
 -keep class com.local.phoneagent.IShellService$* { *; }
+# Shizuku's binder is handed to other apps in a parcel that names this class (see ShellService.sendShizukuBinder).
+-keep class moe.shizuku.api.BinderContainer { *; }
 # Keep stack traces readable in the run log.
 -keepattributes SourceFile,LineNumberTable
 -renamesourcefileattribute SourceFile

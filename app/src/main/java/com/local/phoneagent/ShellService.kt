@@ -72,6 +72,34 @@ class ShellService : IShellService.Stub {
         false
     }
 
+    override fun sendShizukuBinder(binder: IBinder, packages: List<String>): String {
+        val am = Class.forName("android.app.IActivityManager\$Stub").getMethod("asInterface", IBinder::class.java)
+            .invoke(null, serviceBinder("activity"))!!
+        val get = am.javaClass.methods.first { it.name == "getContentProviderExternal" && it.parameterTypes.size == 4 }
+        val remove = am.javaClass.methods.firstOrNull { it.name == "removeContentProviderExternalAsUser" && it.parameterTypes.size == 3 }
+        val source = AttributionSource.Builder(2000).setPackageName(SHELL).build()
+        return packages.joinToString("\n") { pkg ->
+            val name = "$pkg.shizuku"
+            val token = android.os.Binder()
+            try {
+                val holder = get.invoke(am, name, 0, token, name) ?: return@joinToString "$pkg: no provider"
+                val provider = holder.javaClass.getField("provider").get(holder)!!
+                val call = provider.javaClass.methods.first {
+                    it.name == "call" && it.parameterTypes.size == 5 && it.parameterTypes[0] == AttributionSource::class.java
+                }
+                val extras = android.os.Bundle().apply {
+                    putParcelable("moe.shizuku.privileged.api.intent.extra.BINDER", moe.shizuku.api.BinderContainer(binder))
+                }
+                call.invoke(provider, source, name, "sendBinder", null, extras)
+                "$pkg: ok"
+            } catch (e: Throwable) {
+                "$pkg: " + ((e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e).toString().take(200)
+            } finally {
+                runCatching { remove?.invoke(am, name, token, 0) }
+            }
+        }
+    }
+
     /** A display in its own group has its own sleep timer, and injected input doesn't reset it. */
     private fun startKeepAwake(id: Int) {
         val pm = runCatching {

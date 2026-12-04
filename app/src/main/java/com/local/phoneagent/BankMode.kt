@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -95,6 +96,99 @@ object BankMode {
     }
 
     fun shizukuLaunch(ctx: Context) = ctx.packageManager.getLaunchIntentForPackage(SHIZUKU_PKG)
+
+    /** Outlives the tile, which Android unbinds soon after the panel closes. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val START_LABELS = setOf("Start", "启动", "啟動", "開始", "开始")
+
+    /**
+     * Whether TapNeko can start Shizuku again by itself: through wireless debugging (back on now if it was on before
+     * bank mode), which needs Wi-Fi. Shizuku was paired with it when it was set up, so its Start button needs nothing
+     * more.
+     */
+    fun canRestartShizuku(ctx: Context): Boolean {
+        if (Settings.Global.getInt(ctx.contentResolver, "adb_wifi_enabled", 0) != 1 || shizukuLaunch(ctx) == null) return false
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        return cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+    }
+
+    /**
+     * With Shizuku just opened in front: taps its "Start" (via wireless debugging) through TapNeko's accessibility
+     * service, waits for it to run, and goes back to where the user was. Shows [failMsg] when that didn't work.
+     */
+    fun restartShizuku(ctx: Context, failMsg: String) {
+        val app = ctx.applicationContext
+        scope.launch {
+            var ok = false
+            // The accessibility service was just switched back on: it takes a moment to connect again.
+            val svc = waitFor(5000) { AgentService.instance }
+            if (svc != null) {
+                delay(1000) // wireless debugging needs a moment to listen again
+                val tapped = waitFor(8000) { startButton(svc)?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)?.takeIf { it } }
+                if (tapped == true) {
+                    delay(2000) // Shizuku's own start takes a second or two
+                    ok = waitFor(25_000, 2000) {
+                        if (ShizukuShell.state() == ShizukuShell.State.NOT_RUNNING) pokeShizuku(svc)
+                        ShizukuShell.state().takeIf { it != ShizukuShell.State.NOT_RUNNING }
+                    } != null
+                }
+                if (ok) android.util.Log.i("TapNeko", "bank mode: Shizuku binder to running apps:\n" + ShizukuShell.relayBinder(app))
+                if (ok) repeat(4) {
+                    if (svc.rootInActiveWindow?.packageName?.toString() != SHIZUKU_PKG) return@repeat
+                    svc.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
+                    delay(500)
+                }
+            }
+            android.util.Log.i("TapNeko", "bank mode: Shizuku restart ${if (ok) "done" else "failed"}")
+            if (!ok) (svc ?: app).startActivity(Intent(app, BankModeDialog::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("msg", failMsg).putExtra("shizuku", true))
+        }
+    }
+
+    /** Shizuku's "Start" button, scrolling its page down if it isn't on screen; null until Shizuku is in front. */
+    private fun startButton(svc: AgentService): android.view.accessibility.AccessibilityNodeInfo? {
+        val root = svc.rootInActiveWindow ?: return null
+        if (root.packageName?.toString() != SHIZUKU_PKG) return null
+        val hit = START_LABELS.asSequence().flatMap { root.findAccessibilityNodeInfosByText(it).asSequence() }
+            .firstOrNull { it.text?.toString()?.trim() in START_LABELS }
+        if (hit == null) {
+            fun scrollable(n: android.view.accessibility.AccessibilityNodeInfo): android.view.accessibility.AccessibilityNodeInfo? {
+                if (n.isScrollable) return n
+                for (i in 0 until n.childCount) n.getChild(i)?.let { c -> scrollable(c)?.let { return it } }
+                return null
+            }
+            scrollable(root)?.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+            return null
+        }
+        var n: android.view.accessibility.AccessibilityNodeInfo? = hit
+        while (n != null && !n.isClickable) n = n.parent
+        return n
+    }
+
+    /**
+     * A restarted Shizuku hands its binder to an app only when the app comes to the front (and its own provider is
+     * closed to other apps), so show an invisible activity for a moment.
+     */
+    fun pokeShizuku(ctx: Context) = runCatching {
+        ctx.startActivity(Intent(ctx, ShizukuPokeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+    }.onFailure { android.util.Log.w("TapNeko", "bank mode: poke Shizuku: $it") }
+
+    private suspend fun <T> waitFor(ms: Long, every: Long = 300, get: () -> T?): T? {
+        val end = android.os.SystemClock.uptimeMillis() + ms
+        while (true) {
+            runCatching(get).getOrNull()?.let { return it }
+            if (android.os.SystemClock.uptimeMillis() >= end) return null
+            delay(every)
+        }
+    }
+}
+
+/** Shown for a moment to bring TapNeko to the front, so a restarted Shizuku sends it its binder. */
+class ShizukuPokeActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.decorView.postDelayed({ finish(); @Suppress("DEPRECATION") overridePendingTransition(0, 0) }, 300)
+    }
 }
 
 /** The Quick Settings tile for [BankMode]. */
@@ -117,20 +211,27 @@ class BankModeTile : TileService() {
             var shizuku = false
             if (!BankMode.isOn(this@BankModeTile)) msg = BankMode.turnOn(this@BankModeTile)
             else BankMode.turnOff(this@BankModeTile).let { (m, stopped) ->
+                // Shizuku stopped with USB debugging: start it again by itself where it can, else tell the user.
+                if (m == null && stopped && BankMode.canRestartShizuku(this@BankModeTile)) {
+                    update()
+                    collapseInto(BankMode.shizukuLaunch(this@BankModeTile)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), 1)
+                    BankMode.restartShizuku(this@BankModeTile, getString(R.string.bank_off_shizuku))
+                    return@launch
+                }
                 msg = m ?: if (stopped) getString(R.string.bank_off_shizuku) else null
                 shizuku = m == null && stopped && BankMode.shizukuLaunch(this@BankModeTile) != null
             }
             update()
             // A dialog rather than a toast: toasts from the background don't show when TapNeko's notifications are off.
-            if (msg != null) {
-                val i = Intent(this@BankModeTile, BankModeDialog::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra("msg", msg).putExtra("shizuku", shizuku)
-                if (android.os.Build.VERSION.SDK_INT >= 34)
-                    startActivityAndCollapse(PendingIntent.getActivity(this@BankModeTile, 0, i,
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-                else @Suppress("DEPRECATION") startActivityAndCollapse(i)
-            }
+            if (msg != null) collapseInto(Intent(this@BankModeTile, BankModeDialog::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("msg", msg).putExtra("shizuku", shizuku), 0)
         }
+    }
+
+    private fun collapseInto(i: Intent, code: Int) {
+        if (android.os.Build.VERSION.SDK_INT >= 34)
+            startActivityAndCollapse(PendingIntent.getActivity(this, code, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        else @Suppress("DEPRECATION") startActivityAndCollapse(i)
     }
 
     override fun onDestroy() {

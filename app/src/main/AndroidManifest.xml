@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Android 17+: needed to reach SSH hosts on the LAN (apps targeting API 37). -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- In-app updates from GitHub releases (the system installer still asks the user). -->
@@ -71,6 +72,14 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <activity
+            android:name=".ShizukuPokeActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <receiver
             android:name=".UpdateReceiver"
             android:exported="false" />
@@ -87,6 +96,7 @@
                 <action android:name="com.local.phoneagent.EVAL_STATUS" />
                 <action android:name="com.local.phoneagent.EVAL_SCREEN" />
                 <action android:name="com.local.phoneagent.EVAL_EXPORT" />
+                <action android:name="com.local.phoneagent.EVAL_SHIZUKU_START" />
             </intent-filter>
         </receiver>
 

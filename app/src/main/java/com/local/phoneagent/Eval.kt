@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import kotlinx.coroutines.launch
 import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
@@ -38,6 +39,8 @@ object Eval {
     const val SCREEN = "com.local.phoneagent.EVAL_SCREEN"
     /** Copies the user's chats whose title contains match_b64 to the result dir as chat-<id>.json, to look into a run. */
     const val EXPORT = "com.local.phoneagent.EVAL_EXPORT"
+    /** Starts Shizuku through its own Start button, as bank mode does when it is turned off (to test that). */
+    const val SHIZUKU_START = "com.local.phoneagent.EVAL_SHIZUKU_START"
 
     /** What an eval run needs that a chat run doesn't: canned replies, a fixed approval answer, records. */
     class Run(
@@ -89,6 +92,23 @@ object Eval {
             f.writeText("app: ${st.appLabel} (${st.packageName}) scale=${st.scale} keyboard=${st.keyboardOpen}\n\n" +
                     st.description + "\n\n==== raw accessibility tree ====\n" + svc.reader.rawDump(display))
             "written ${f.path}"
+        }
+        SHIZUKU_START -> if (intent.getBooleanExtra("fetch_only", false)) {
+            val before = ShizukuShell.state()
+            // Read the result with a second call: the activity needs the main thread this receiver runs on.
+            if (before == ShizukuShell.State.NOT_RUNNING) AgentService.instance?.let { BankMode.pokeShizuku(it) }
+            if (before == ShizukuShell.State.READY && intent.getBooleanExtra("relay", false))
+                kotlinx.coroutines.MainScope().launch {
+                    android.util.Log.i("TapNeko", "eval: Shizuku binder relay:\n" + ShizukuShell.relayBinder(ctx))
+                }
+            "state=$before"
+
+        } else {
+            val svc = AgentService.instance
+            val launch = BankMode.shizukuLaunch(ctx)
+            if (svc == null || launch == null) "error: no accessibility service or no Shizuku"
+            else if (!BankMode.canRestartShizuku(ctx)) "error: wireless debugging off or not on Wi-Fi"
+            else { svc.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); BankMode.restartShizuku(ctx, "eval: Shizuku did not start"); "started" }
         }
         EXPORT -> {
             val match = intent.getStringExtra("match_b64")?.let { b64(it) }?.trim()
