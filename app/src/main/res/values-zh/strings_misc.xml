@@ -67,4 +67,18 @@
     <string name="bank_grant_failed">没能通过 Shizuku 拿到修改开发者选项的权限</string>
     <string name="bank_busy">有任务正在运行，等它结束再开银行模式</string>
     <string name="bank_failed">没能修改设置：%1$s</string>
+    <!-- FreezeGuard.kt: 后台冻结守护（设置） -->
+    <string name="fg_title">后台冻结守护</string>
+    <string name="fg_desc">让系统冻结后台应用，不再耗电；下面列出的应用不被冻结，照常收消息。需要 Shizuku：Shizuku 没运行时，冻结会自动关闭。</string>
+    <string name="fg_enable">冻结后台应用</string>
+    <string name="fg_status_off">已关闭：不改动系统设置</string>
+    <string name="fg_status_active">运行中：后台应用会被冻结，列出的应用保持不冻结</string>
+    <string name="fg_status_waiting">等待 Shizuku：冻结暂时关闭</string>
+    <string name="fg_status_bank">银行模式中：冻结暂时关闭</string>
+    <string name="fg_status_permission">先启动一次 Shizuku，让 TapNeko 取得修改系统设置的权限</string>
+    <string name="fg_status_error">出错：%1$s</string>
+    <string name="fg_packages">不冻结的应用</string>
+    <string name="fg_packages_hint">包名，每行一个</string>
+    <string name="fg_autostart">自动启动 Shizuku</string>
+    <string name="fg_autostart_desc">重启后（或 Shizuku 停止后），屏幕解锁且连着 Wi-Fi 时：自动打开无线调试并点 Shizuku 的“启动”。Shizuku 会在屏幕上出现几秒。</string>
 </resources>

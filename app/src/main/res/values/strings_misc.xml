@@ -67,4 +67,18 @@
     <string name="bank_grant_failed">Couldn\'t get the permission to change developer options through Shizuku</string>
     <string name="bank_busy">A task is running: turn on bank mode after it ends</string>
     <string name="bank_failed">Couldn\'t change the settings: %1$s</string>
+    <!-- FreezeGuard.kt: freezer guard (settings) -->
+    <string name="fg_title">Freezer guard</string>
+    <string name="fg_desc">Lets Android freeze apps in the background so they stop using battery, while the apps listed below stay unfrozen and keep receiving messages. Needs Shizuku: while it isn\'t running, the freezer stays off.</string>
+    <string name="fg_enable">Freeze background apps</string>
+    <string name="fg_status_off">Off: TapNeko leaves the system setting alone</string>
+    <string name="fg_status_active">On: background apps get frozen, the listed apps are kept unfrozen</string>
+    <string name="fg_status_waiting">Waiting for Shizuku: the freezer is off for now</string>
+    <string name="fg_status_bank">Bank mode is on: the freezer is off for now</string>
+    <string name="fg_status_permission">Start Shizuku once so TapNeko can get the permission to change the setting</string>
+    <string name="fg_status_error">Problem: %1$s</string>
+    <string name="fg_packages">Apps kept unfrozen</string>
+    <string name="fg_packages_hint">Package names, one per line</string>
+    <string name="fg_autostart">Start Shizuku by itself</string>
+    <string name="fg_autostart_desc">After a reboot (or when Shizuku stops), once the screen is unlocked on Wi-Fi: turns on wireless debugging and taps Shizuku\'s Start. Shizuku shows on screen for a few seconds.</string>
 </resources>

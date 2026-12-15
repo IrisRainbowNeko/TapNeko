@@ -34,7 +34,23 @@ object BankMode {
     private const val SHIZUKU_PKG = "moe.shizuku.privileged.api"
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("bank_mode", Context.MODE_PRIVATE)
-    private fun get(ctx: Context, key: String) = Settings.Global.getInt(ctx.contentResolver, key, 0)
+
+    /**
+     * The debugging settings as they are. Android 17 shows apps 0 for them whatever they are, so ask the shell through
+     * Shizuku. Without it, assume developer options and USB debugging were on (bank mode is for when they are): putting
+     * them back off would leave the user without USB debugging, and Shizuku without a way to start.
+     */
+    private suspend fun readGlobal(ctx: Context): Map<String, Int> {
+        if (ShizukuShell.state() == ShizukuShell.State.READY) {
+            val out = ShizukuShell.exec(ctx, GLOBAL.joinToString("; ") { "settings get global $it" })
+            val values = out.lineSequence().drop(1).map { it.trim() }.filter { it.isNotEmpty() }.toList() // after "exit=0"
+            if (out.startsWith("exit=0") && values.size == GLOBAL.size)
+                return GLOBAL.zip(values).associate { (k, v) -> k to (v.toIntOrNull() ?: 0) }
+        }
+        val seen = GLOBAL.associateWith { Settings.Global.getInt(ctx.contentResolver, it, 0) }
+        if (seen.values.any { it != 0 }) return seen // not masked
+        return mapOf(Settings.Global.DEVELOPMENT_SETTINGS_ENABLED to 1, Settings.Global.ADB_ENABLED to 1, "adb_wifi_enabled" to 0)
+    }
 
     fun isOn(ctx: Context) = prefs(ctx).getBoolean("on", false)
 
@@ -64,13 +80,16 @@ object BankMode {
         svc?.closeBackground() // the background screen lives in the Shizuku process, which stops with debugging
         val cr = ctx.contentResolver
         val a11y = Settings.Secure.getString(cr, A11Y).orEmpty()
+        val global = readGlobal(ctx)
         val e = prefs(ctx).edit().clear().putBoolean("on", true).putString(A11Y, a11y)
             .putBoolean("shizuku", ShizukuShell.state() != ShizukuShell.State.NOT_RUNNING)
-        GLOBAL.forEach { e.putInt(it, get(ctx, it)) }
+        GLOBAL.forEach { e.putInt(it, global[it] ?: 0) }
         e.commit()
         return try {
             val keep = a11y.split(':').filter { s -> s.isNotBlank() && ComponentName.unflattenFromString(s)?.packageName?.let { trusted(ctx, it) } == true }
             Settings.Secure.putString(cr, A11Y, keep.joinToString(":"))
+            // The freezer guard needs Shizuku, which stops with debugging: no freezing without it.
+            FreezeGuard.beforeShizukuStops()
             // Debugging first: with developer options off, the system may not let it change any more.
             GLOBAL.reversed().forEach { Settings.Global.putInt(cr, it, 0) }
             null
@@ -95,29 +114,40 @@ object BankMode {
         }
     }
 
+    /** Opens Shizuku on its main page (where Start is), not wherever the user last left it. */
     fun shizukuLaunch(ctx: Context) = ctx.packageManager.getLaunchIntentForPackage(SHIZUKU_PKG)
+        ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
 
     /** Outlives the tile, which Android unbinds soon after the panel closes. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val START_LABELS = setOf("Start", "启动", "啟動", "開始", "开始")
 
     /**
-     * Whether TapNeko can start Shizuku again by itself: through wireless debugging (back on now if it was on before
-     * bank mode), which needs Wi-Fi. Shizuku was paired with it when it was set up, so its Start button needs nothing
+     * Whether TapNeko can start Shizuku again by itself: through wireless debugging (turned on for it), which needs
+     * Wi-Fi. Shizuku was paired with it when it was set up, so its Start button needs nothing
      * more.
      */
     fun canRestartShizuku(ctx: Context): Boolean {
-        if (Settings.Global.getInt(ctx.contentResolver, "adb_wifi_enabled", 0) != 1 || shizukuLaunch(ctx) == null) return false
+        // (Whether wireless debugging is on can't be read on Android 17: apps are shown 0.)
+        if (shizukuLaunch(ctx) == null) return false
         val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
         return cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
     }
 
+    /** True while [restartShizuku] is at work (the freezer guard then doesn't start Shizuku too). */
+    @Volatile var restarting = false
+        private set
+
     /**
      * With Shizuku just opened in front: taps its "Start" (via wireless debugging) through TapNeko's accessibility
-     * service, waits for it to run, and goes back to where the user was. Shows [failMsg] when that didn't work.
+     * service, waits for it to run, and goes back to where the user was. Shows [failMsg] when that didn't work
+     * (nothing when it is null).
      */
-    fun restartShizuku(ctx: Context, failMsg: String) {
+    fun restartShizuku(ctx: Context, failMsg: String?) {
         val app = ctx.applicationContext
+        restarting = true
+        // Shizuku's Start goes through wireless debugging (written blind: apps can't read it on Android 17).
+        if (canWrite(app)) runCatching { Settings.Global.putInt(app.contentResolver, "adb_wifi_enabled", 1) }
         scope.launch {
             var ok = false
             // The accessibility service was just switched back on: it takes a moment to connect again.
@@ -140,9 +170,9 @@ object BankMode {
                 }
             }
             android.util.Log.i("TapNeko", "bank mode: Shizuku restart ${if (ok) "done" else "failed"}")
-            if (!ok) (svc ?: app).startActivity(Intent(app, BankModeDialog::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (!ok && failMsg != null) (svc ?: app).startActivity(Intent(app, BankModeDialog::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra("msg", failMsg).putExtra("shizuku", true))
-        }
+        }.invokeOnCompletion { restarting = false }
     }
 
     /** Shizuku's "Start" button, scrolling its page down if it isn't on screen; null until Shizuku is in front. */

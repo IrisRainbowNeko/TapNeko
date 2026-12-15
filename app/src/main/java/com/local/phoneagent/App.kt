@@ -8,6 +8,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Res.app = this
+        FreezeGuard.init(this)
     }
 }
 

@@ -41,6 +41,10 @@ object Eval {
     const val EXPORT = "com.local.phoneagent.EVAL_EXPORT"
     /** Starts Shizuku through its own Start button, as bank mode does when it is turned off (to test that). */
     const val SHIZUKU_START = "com.local.phoneagent.EVAL_SHIZUKU_START"
+    /** Puts text_b64 (or text) on the clipboard, for importing lists into other apps. */
+    const val CLIPBOARD = "com.local.phoneagent.EVAL_CLIPBOARD"
+    /** The freezer guard's state; with --ez sync true it re-checks first (the result shows the state before that). */
+    const val GUARD = "com.local.phoneagent.EVAL_GUARD"
 
     /** What an eval run needs that a chat run doesn't: canned replies, a fixed approval answer, records. */
     class Run(
@@ -118,6 +122,20 @@ object Eval {
                 hits.forEach { c -> File(File(ctx.filesDir, "conversations"), "${c.id}.json").copyTo(File(resultDir(ctx), "chat-${c.id}.json"), true) }
                 "exported ${hits.size}: " + hits.joinToString(", ") { it.id }
             }
+        }
+        CLIPBOARD -> {
+            val text = intent.getStringExtra("text_b64")?.let { b64(it) } ?: intent.getStringExtra("text")
+            if (text == null) "error: no text_b64 or text"
+            else {
+                ctx.getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("TapNeko", text))
+                "ok: ${text.length} chars"
+            }
+        }
+        GUARD -> {
+            val r = FreezeGuard.debugStatus(ctx)
+            if (intent.getBooleanExtra("sync", false)) FreezeGuard.sync("eval")
+            r
         }
         else -> "error: unknown action ${intent.action}"
     }

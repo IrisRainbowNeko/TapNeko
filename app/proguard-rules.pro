@@ -3,6 +3,10 @@
 # AIDL interface used across that process boundary.
 -keep class com.local.phoneagent.IShellService { *; }
 -keep class com.local.phoneagent.IShellService$* { *; }
+# Same for the freeze guard (FreezeGuard.kt starts it as a daemon user service).
+-keep class com.local.phoneagent.GuardService { <init>(...); *; }
+-keep class com.local.phoneagent.IGuardService { *; }
+-keep class com.local.phoneagent.IGuardService$* { *; }
 # Shizuku's binder is handed to other apps in a parcel that names this class (see ShellService.sendShizukuBinder).
 -keep class moe.shizuku.api.BinderContainer { *; }
 # Keep stack traces readable in the run log.

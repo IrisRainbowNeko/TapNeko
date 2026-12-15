@@ -1382,6 +1382,8 @@ private fun SettingsScreen(shizuku: ShizukuShell.State, cfg: AgentConfig, setCfg
             }
         }
 
+        FreezeGuardSection()
+
         SkillsSection()
 
         SshSection()
@@ -1413,6 +1415,38 @@ internal fun Section(title: String, subtitle: String?, content: @Composable Colu
             }
             Spacer(Modifier.height(14.dp))
             content()
+        }
+    }
+}
+
+@Composable
+private fun FreezeGuardSection() {
+    val ctx = LocalContext.current
+    var on by remember { mutableStateOf(FreezeGuard.enabled(ctx)) }
+    var auto by remember { mutableStateOf(FreezeGuard.autoStartShizuku(ctx)) }
+    var pkgs by remember { mutableStateOf(FreezeGuard.packagesText(ctx)) }
+    // Saved a moment after typing stops: each save makes the guard rescan.
+    LaunchedEffect(pkgs) {
+        kotlinx.coroutines.delay(800)
+        if (pkgs != FreezeGuard.packagesText(ctx)) FreezeGuard.setPackages(ctx, pkgs)
+    }
+    val status = when (FreezeGuard.status) {
+        FreezeGuard.Status.OFF -> stringResource(R.string.fg_status_off)
+        FreezeGuard.Status.ACTIVE -> stringResource(R.string.fg_status_active)
+        FreezeGuard.Status.WAITING_SHIZUKU -> stringResource(R.string.fg_status_waiting)
+        FreezeGuard.Status.BANK_MODE -> stringResource(R.string.fg_status_bank)
+        FreezeGuard.Status.NO_PERMISSION -> stringResource(R.string.fg_status_permission)
+        FreezeGuard.Status.ERROR -> stringResource(R.string.fg_status_error, FreezeGuard.detail)
+    }
+    Section(stringResource(R.string.fg_title), stringResource(R.string.fg_desc)) {
+        SwitchRow(stringResource(R.string.fg_enable), status, on) { on = it; FreezeGuard.setEnabled(ctx, it) }
+        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        OutlinedTextField(pkgs, { pkgs = it }, Modifier.fillMaxWidth().padding(vertical = 6.dp),
+            label = { Text(stringResource(R.string.fg_packages)) },
+            placeholder = { Text(stringResource(R.string.fg_packages_hint)) }, minLines = 2, maxLines = 8)
+        HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant)
+        SwitchRow(stringResource(R.string.fg_autostart), stringResource(R.string.fg_autostart_desc), auto) {
+            auto = it; FreezeGuard.setAutoStartShizuku(ctx, it)
         }
     }
 }

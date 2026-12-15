@@ -3,6 +3,7 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Android 17+: needed to reach SSH hosts on the LAN (apps targeting API 37). -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
@@ -84,6 +85,15 @@
             android:name=".UpdateReceiver"
             android:exported="false" />
 
+        <!-- Freezer guard: keeps the freezer off after a reboot until Shizuku runs again. -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+            </intent-filter>
+        </receiver>
+
         <!-- Evaluation harness (eval/run_eval.py). DUMP: only the adb shell can send these. -->
         <receiver
             android:name=".EvalReceiver"
@@ -97,6 +107,8 @@
                 <action android:name="com.local.phoneagent.EVAL_SCREEN" />
                 <action android:name="com.local.phoneagent.EVAL_EXPORT" />
                 <action android:name="com.local.phoneagent.EVAL_SHIZUKU_START" />
+                <action android:name="com.local.phoneagent.EVAL_CLIPBOARD" />
+                <action android:name="com.local.phoneagent.EVAL_GUARD" />
             </intent-filter>
         </receiver>
 

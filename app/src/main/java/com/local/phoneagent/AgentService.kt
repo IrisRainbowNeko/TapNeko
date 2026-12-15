@@ -60,6 +60,7 @@ class AgentService : AccessibilityService() {
         instance = this
         overlay = Overlay(this) { stopTask(getString(R.string.ag_stop_user_tapped)) }
         AgentBus.notifyChanged()
+        FreezeGuard.sync("accessibility connected")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
