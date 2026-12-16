@@ -3,12 +3,21 @@ package com.local.phoneagent
 import android.app.Application
 import android.content.Context
 import androidx.annotation.StringRes
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import rikka.shizuku.Shizuku
 
 class App : Application() {
     override fun onCreate() {
         super.onCreate()
         Res.app = this
         FreezeGuard.init(this)
+        // Give back the sound of apps a killed earlier run left muted on the background screen.
+        Shizuku.addBinderReceivedListenerSticky {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { VirtualScreen.restoreLeftovers(this@App) } }
+        }
     }
 }
 

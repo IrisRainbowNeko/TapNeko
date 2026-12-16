@@ -43,6 +43,9 @@ object VirtualScreen {
 
     fun supported() = Build.VERSION.SDK_INT >= MIN_SDK
 
+    private const val PREFS = "vscreen"
+    private const val KEY_MUTED = "muted"
+
     /** Creates the display unless it exists. Returns null on success, otherwise why it failed. */
     suspend fun ensure(ctx: Context, w: Int, h: Int, dpi: Int): String? = mutex.withLock {
         if (active && width == w && height == h) return null
@@ -155,13 +158,44 @@ object VirtualScreen {
     private suspend fun mute(ctx: Context, pkg: String) {
         if (pkg in muted || pkg == ctx.packageName) return
         val cur = ShizukuShell.exec(ctx, "appops get $pkg PLAY_AUDIO")
-        val mode = Regex("PLAY_AUDIO: (\\w+)").find(cur)?.groupValues?.get(1) ?: "default"
-        if (ShizukuShell.exec(ctx, "appops set $pkg PLAY_AUDIO deny").startsWith("exit=0")) muted[pkg] = mode
+        // An app that never had the op set prints "No operations." and "Default mode: allow".
+        val mode = Regex("PLAY_AUDIO: (\\w+)").find(cur)?.groupValues?.get(1)
+            ?: Regex("Default mode: (\\w+)").find(cur)?.groupValues?.get(1) ?: "allow"
+        // Never put back "default": Android 17's AudioFlinger mutes every track unless the op is exactly
+        // "allow", so a restored "default" left apps (WeChat calls, music players) silent for good.
+        val restore = if (mode == "default") "allow" else mode
+        if (ShizukuShell.exec(ctx, "appops set $pkg PLAY_AUDIO deny").startsWith("exit=0")) {
+            muted[pkg] = restore
+            saveMuted(ctx)
+        }
     }
 
     private suspend fun unmuteAll(ctx: Context) {
         val all = muted.toMap(); muted.clear()
         all.forEach { (pkg, mode) -> ShizukuShell.exec(ctx, "appops set $pkg PLAY_AUDIO $mode") }
+        saveMuted(ctx)
+    }
+
+    /** Kept on disk so apps muted by a process that was killed mid-task get their sound back later. */
+    private fun saveMuted(ctx: Context) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString(KEY_MUTED, muted.entries.joinToString(";") { "${it.key}=${it.value}" }).apply()
+    }
+
+    /**
+     * Unmutes apps left muted by an earlier TapNeko process (killed or updated while the background screen
+     * was open). Call once Shizuku is available; does nothing while this process has its own screen.
+     */
+    suspend fun restoreLeftovers(ctx: Context) = mutex.withLock {
+        if (active) return@withLock
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val saved = prefs.getString(KEY_MUTED, "").orEmpty()
+        if (saved.isEmpty() || ShizukuShell.state() != ShizukuShell.State.READY) return@withLock
+        saved.split(';').mapNotNull { e -> e.split('=').takeIf { it.size == 2 } }.forEach { (pkg, mode) ->
+            ShizukuShell.exec(ctx, "appops set $pkg PLAY_AUDIO ${if (mode == "default") "allow" else mode}")
+        }
+        prefs.edit().remove(KEY_MUTED).apply()
+        android.util.Log.i("TapNeko", "background screen: restored sound of apps muted by an earlier run: $saved")
     }
 
     suspend fun release(ctx: Context) = mutex.withLock {
